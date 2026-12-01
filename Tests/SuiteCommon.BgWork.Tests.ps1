@@ -11,9 +11,7 @@ BeforeAll {
     $script:manifest = Join-Path (Split-Path $PSScriptRoot -Parent) 'SuiteCommon\SuiteCommon.psd1'
     Import-Module $script:manifest -Force -ErrorAction Stop
 
-    # CloseAsync leaves the runspace thread alive until the close finishes;
-    # a test host (unlike a closing WPF shell) hangs on exit if the runspace
-    # is never disposed. Wait bounded, then dispose.
+    # The close runs on another thread. Wait bounded, then dispose.
     function Complete-RunspaceClose {
         param($Runspace, [int]$TimeoutSec = 10)
         if (-not $Runspace) { return }
@@ -142,5 +140,32 @@ Describe 'Close-SuiteBgRunspace' {
         $sw.Stop()
         $sw.ElapsedMilliseconds | Should -BeLessThan 1500
         Complete-RunspaceClose -Runspace $rs
+    }
+
+    # A real host process of the same edition: only the end of a process shows that no thread of the runspace is left.
+    It 'lets the process end after the close of a runspace that is <State>' -ForEach @(@{ State = 'idle' }, @{ State = 'busy' }) {
+        $child = @'
+Import-Module -Name '{0}' -Force -DisableNameChecking
+$rs = New-SuiteBgRunspace -ModulePath '{0}'
+if ('{1}' -eq 'busy') {{ $ps = [powershell]::Create(); $ps.Runspace = $rs; [void]$ps.AddScript('Start-Sleep -Seconds 60').BeginInvoke(); Start-Sleep -Milliseconds 500 }}
+Close-SuiteBgRunspace -Runspace $rs
+$until = (Get-Date).AddSeconds(20)
+while ($rs.RunspaceStateInfo.State -ne 'Closed' -and (Get-Date) -lt $until) {{ Start-Sleep -Milliseconds 100 }}
+exit $(if ($rs.RunspaceStateInfo.State -eq 'Closed') {{ 0 }} else {{ 3 }})
+'@ -f $script:manifest.Replace("'", "''"), $State
+        $start = New-Object System.Diagnostics.ProcessStartInfo
+        $start.FileName = (Get-Process -Id $PID).Path
+        $start.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($child))
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $process = [System.Diagnostics.Process]::Start($start)
+        try {
+            $process.WaitForExit(60000) | Should -BeTrue -Because 'a thread of a closed runspace must not hold the process'
+            $process.ExitCode | Should -Be 0
+        }
+        finally {
+            if (-not $process.HasExited) { $process.Kill() }
+            $process.Dispose()
+        }
     }
 }

@@ -2638,15 +2638,23 @@ function Stop-SuiteBgWork {
 function Close-SuiteBgRunspace {
     <#
     .SYNOPSIS
-        Asynchronously closes the background runspace at shell exit.
+        Closes the background runspace without blocking the caller.
 
     .DESCRIPTION
-        CloseAsync: a blocking Close() waits for a still-stopping pipeline
-        and freezes shutdown for as long as that pipeline is stuck.
+        Close() runs on a thread pool thread: on the UI thread it waits for a still-stopping pipeline and freezes
+        shutdown for as long as that pipeline is stuck. Do not use CloseAsync(). It does not end the thread of a
+        ReuseThread runspace, which only Close() and Dispose() end. In PowerShell 7 that foreground thread keeps the
+        process alive after the script ends, and a later runspace pool timer (15 minutes) can then crash it.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='Tears down ephemeral runspace plumbing.')]
     param($Runspace)
-    if ($Runspace) { try { $Runspace.CloseAsync() } catch { $null = $_ } }
+    if (-not $Runspace) { return }
+    try {
+        # A delegate and not a script block: a thread pool thread has no runspace to run one. The task keeps an exception.
+        $close = [System.Delegate]::CreateDelegate([System.Action], $Runspace, 'Close')
+        [void][System.Threading.Tasks.Task]::Run([System.Action]$close)
+    }
+    catch { $null = $_ }
 }
 
 # =============================================================================
