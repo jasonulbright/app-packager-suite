@@ -2646,8 +2646,10 @@ function Close-SuiteBgRunspace {
         ReuseThread runspace, which only Close() and Dispose() end. In PowerShell 7 that foreground thread keeps the
         process alive after the script ends, and a later runspace pool timer (15 minutes) can then crash it.
 
-        When the function returns, the runspace no longer reports Opened, so a caller that reuses an Opened runspace
-        does not take it. Close() leaves that state before it waits for a pipeline. The wait for it ends after 2 seconds.
+        The function waits at most 2 seconds for the runspace to leave Opened. Close() leaves that state before it waits for
+        a pipeline, so the function returns with a state other than Opened and a caller that reuses an Opened runspace
+        does not take it. When the thread pool starts the close later than 2 seconds, the function returns while the state
+        is still Opened.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='Tears down ephemeral runspace plumbing.')]
     param($Runspace)

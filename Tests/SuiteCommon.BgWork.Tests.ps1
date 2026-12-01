@@ -184,7 +184,14 @@ Describe 'Close-SuiteBgRunspace' {
         $child = @'
 Import-Module -Name '{0}' -Force -DisableNameChecking
 $rs = New-SuiteBgRunspace -ModulePath '{0}'
-if ('{1}' -eq 'busy') {{ $ps = [powershell]::Create(); $ps.Runspace = $rs; [void]$ps.AddScript('Start-Sleep -Seconds 60').BeginInvoke(); Start-Sleep -Milliseconds 500 }}
+if ('{1}' -eq 'busy') {{
+    $flag = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
+    $ps = [powershell]::Create(); $ps.Runspace = $rs
+    [void]$ps.AddScript('param($f) [void]$f.Add(1); Start-Sleep -Seconds 60').AddArgument($flag).BeginInvoke()
+    $ready = (Get-Date).AddSeconds(10)
+    while ($flag.Count -eq 0 -and (Get-Date) -lt $ready) {{ Start-Sleep -Milliseconds 20 }}
+    if ($flag.Count -eq 0) {{ exit 4 }}
+}}
 Close-SuiteBgRunspace -Runspace $rs
 $until = (Get-Date).AddSeconds(20)
 while ($rs.RunspaceStateInfo.State -ne 'Closed' -and (Get-Date) -lt $until) {{ Start-Sleep -Milliseconds 100 }}
