@@ -2638,15 +2638,30 @@ function Stop-SuiteBgWork {
 function Close-SuiteBgRunspace {
     <#
     .SYNOPSIS
-        Asynchronously closes the background runspace at shell exit.
+        Closes the background runspace. Does not wait for the close to finish.
 
     .DESCRIPTION
-        CloseAsync: a blocking Close() waits for a still-stopping pipeline
-        and freezes shutdown for as long as that pipeline is stuck.
+        Close() runs on a thread pool thread: on the UI thread it waits for a still-stopping pipeline and freezes
+        shutdown for as long as that pipeline is stuck. Do not use CloseAsync(). It does not end the thread of a
+        ReuseThread runspace, which only Close() and Dispose() end. In PowerShell 7 that foreground thread keeps the
+        process alive after the script ends, and a later runspace pool timer (15 minutes) can then crash it.
+
+        The function waits at most 2 seconds for the runspace to leave Opened. Close() leaves that state before it waits for
+        a pipeline, so the function returns with a state other than Opened and a caller that reuses an Opened runspace
+        does not take it. When the thread pool starts the close later than 2 seconds, the function returns while the state
+        is still Opened.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='Tears down ephemeral runspace plumbing.')]
     param($Runspace)
-    if ($Runspace) { try { $Runspace.CloseAsync() } catch { $null = $_ } }
+    if (-not $Runspace) { return }
+    try {
+        # A delegate and not a script block: a thread pool thread has no runspace to run one. The task keeps an exception.
+        $close = [System.Delegate]::CreateDelegate([System.Action], $Runspace, 'Close')
+        [void][System.Threading.Tasks.Task]::Run([System.Action]$close)
+        $clock = [System.Diagnostics.Stopwatch]::StartNew()
+        while ($Runspace.RunspaceStateInfo.State -eq 'Opened' -and $clock.ElapsedMilliseconds -lt 2000) { [System.Threading.Thread]::Sleep(5) }
+    }
+    catch { $null = $_ }
 }
 
 # =============================================================================

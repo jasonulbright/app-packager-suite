@@ -11,9 +11,7 @@ BeforeAll {
     $script:manifest = Join-Path (Split-Path $PSScriptRoot -Parent) 'SuiteCommon\SuiteCommon.psd1'
     Import-Module $script:manifest -Force -ErrorAction Stop
 
-    # CloseAsync leaves the runspace thread alive until the close finishes;
-    # a test host (unlike a closing WPF shell) hangs on exit if the runspace
-    # is never disposed. Wait bounded, then dispose.
+    # The close runs on another thread. Wait bounded, then dispose.
     function Complete-RunspaceClose {
         param($Runspace, [int]$TimeoutSec = 10)
         if (-not $Runspace) { return }
@@ -142,5 +140,76 @@ Describe 'Close-SuiteBgRunspace' {
         $sw.Stop()
         $sw.ElapsedMilliseconds | Should -BeLessThan 1500
         Complete-RunspaceClose -Runspace $rs
+    }
+
+    It 'has left the Opened state when it returns' {
+        foreach ($i in 1..5) {
+            $rs = New-SuiteBgRunspace -ModulePath $script:manifest
+            Close-SuiteBgRunspace -Runspace $rs
+            $state = [string]$rs.RunspaceStateInfo.State
+            Complete-RunspaceClose -Runspace $rs
+            $state | Should -Not -Be 'Opened' -Because 'a caller reuses a runspace that reports Opened'
+        }
+    }
+
+    # A stop cannot interrupt Thread.Sleep, so a Close on the thread of the caller returns only when the sleep ends.
+    It 'does not run Close on the thread of the caller' {
+        $rs = New-SuiteBgRunspace -ModulePath $script:manifest
+        $ps = [powershell]::Create()
+        try {
+            $ps.Runspace = $rs
+            $started = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
+            [void]$ps.AddScript({ param($flag) [void]$flag.Add(1); [System.Threading.Thread]::Sleep(5000) }).AddArgument($started)
+            $async = $ps.BeginInvoke()
+            $until = (Get-Date).AddSeconds(10)
+            while ($started.Count -eq 0 -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 20 }
+            $started.Count | Should -Be 1
+
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            Close-SuiteBgRunspace -Runspace $rs
+            $sw.Stop()
+
+            $sw.ElapsedMilliseconds | Should -BeLessThan 2500 -Because 'the pipeline sleeps for 5 seconds'
+            $async.IsCompleted | Should -BeFalse -Because 'the function must return while the pipeline still runs'
+            $rs.RunspaceStateInfo.State | Should -Not -Be 'Opened'
+        }
+        finally {
+            Complete-RunspaceClose -Runspace $rs -TimeoutSec 20
+            $ps.Dispose()
+        }
+    }
+
+    # A real host process of the same edition: only the end of a process shows that no thread of the runspace is left.
+    It 'lets the process end after the close of a runspace that is <State>' -ForEach @(@{ State = 'idle' }, @{ State = 'busy' }) {
+        $child = @'
+Import-Module -Name '{0}' -Force -DisableNameChecking
+$rs = New-SuiteBgRunspace -ModulePath '{0}'
+if ('{1}' -eq 'busy') {{
+    $flag = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
+    $ps = [powershell]::Create(); $ps.Runspace = $rs
+    [void]$ps.AddScript('param($f) [void]$f.Add(1); Start-Sleep -Seconds 60').AddArgument($flag).BeginInvoke()
+    $ready = (Get-Date).AddSeconds(10)
+    while ($flag.Count -eq 0 -and (Get-Date) -lt $ready) {{ Start-Sleep -Milliseconds 20 }}
+    if ($flag.Count -eq 0) {{ exit 4 }}
+}}
+Close-SuiteBgRunspace -Runspace $rs
+$until = (Get-Date).AddSeconds(20)
+while ($rs.RunspaceStateInfo.State -ne 'Closed' -and (Get-Date) -lt $until) {{ Start-Sleep -Milliseconds 100 }}
+exit $(if ($rs.RunspaceStateInfo.State -eq 'Closed') {{ 0 }} else {{ 3 }})
+'@ -f $script:manifest.Replace("'", "''"), $State
+        $start = New-Object System.Diagnostics.ProcessStartInfo
+        $start.FileName = (Get-Process -Id $PID).Path
+        $start.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($child))
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $process = [System.Diagnostics.Process]::Start($start)
+        try {
+            $process.WaitForExit(60000) | Should -BeTrue -Because 'a thread of a closed runspace must not hold the process'
+            $process.ExitCode | Should -Be 0
+        }
+        finally {
+            if (-not $process.HasExited) { $process.Kill() }
+            $process.Dispose()
+        }
     }
 }
