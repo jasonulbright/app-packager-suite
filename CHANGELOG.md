@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- SuiteCommon: `Invoke-SuiteUiWork` runs a site action in a background session behind a progress dialog with Cancel. A call that changes the site is not stopped in the middle; read-only work is dropped at once.
+- SuiteCommon: `Add-SuiteWorkItem`, `Test-SuiteWorkCancel` and `Test-SuiteUiWorkActive`.
+
 ## [2026.11.26.0122] - 2026-11-26
 
 ## 1 component refreshed: Cancel stops only the processes of its run

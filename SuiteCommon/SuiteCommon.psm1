@@ -2914,6 +2914,290 @@ function Receive-SuiteBgWork {
 }
 
 # =============================================================================
+# Write actions off the UI thread: one modal progress dialog with Cancel
+# =============================================================================
+$script:SuiteUiWorkContext = $null
+
+function Add-SuiteWorkItem {
+    <#
+    .SYNOPSIS
+        Called in the background runspace: hands one item (for example a log line) to the UI thread.
+    .DESCRIPTION
+        A $null State is allowed, so that the same function runs in a test without a window.
+    #>
+    [CmdletBinding()]
+    param($State, [Parameter(Mandatory)]$Item)
+    if ($State -and $State['Queue']) { $State['Queue'].Enqueue($Item) }
+}
+
+function Test-SuiteWorkCancel {
+    <#
+    .SYNOPSIS
+        True when the user selected Cancel. A worker reads it between two steps, never inside a write.
+    #>
+    [CmdletBinding()]
+    param($State)
+    return [bool]($State -and $State['Cancel'])
+}
+
+function Get-SuiteUiWorkScript {
+    # The script that runs in the background runspace. It connects the runspace to the site (the CM drive and the
+    # connection record exist per runspace), then runs the work of the caller.
+    return {
+        param($State, $SiteCode, $SMSProvider, $WorkText, $WorkArguments)
+        try {
+            if ($SiteCode -and $SMSProvider) {
+                $info = Get-CMConnectionInfo
+                if ($info -and ($info.SiteCode -ne $SiteCode -or $info.SMSProvider -ne $SMSProvider)) { Disconnect-CMSite }
+                if (-not (Test-CMConnection)) {
+                    $step = $State['Progress']
+                    $State['Progress'] = "Connecting to site $SiteCode..."
+                    if (-not (Connect-CMSite -SiteCode $SiteCode -SMSProvider $SMSProvider)) {
+                        $State['ConnectFailed'] = $true
+                        throw "Could not connect to site $SiteCode (provider $SMSProvider)."
+                    }
+                    $State['Progress'] = $step
+                }
+            }
+            if ($State['Cancel']) { throw (New-Object System.OperationCanceledException('Cancelled before the first step.')) }
+            & ([scriptblock]::Create($WorkText)) $State @WorkArguments
+        }
+        catch {
+            if ($_.Exception -isnot [System.OperationCanceledException]) { $State['ErrorRecord'] = $_ }
+            throw
+        }
+    }
+}
+
+function Test-SuiteUiWorkActive {
+    <#
+    .SYNOPSIS
+        True while the work dialog of Invoke-SuiteUiWork is open. A window does not close then.
+    #>
+    [CmdletBinding()]
+    param()
+    return [bool]($script:SuiteUiWorkContext -and -not $script:SuiteUiWorkContext.Finished)
+}
+
+function Test-SuiteUiWorkActive {
+    <#
+    .SYNOPSIS
+        True while the work dialog of Invoke-SuiteUiWork is open. A window does not close then.
+    #>
+    [CmdletBinding()]
+    param()
+    return [bool]($script:SuiteUiWorkContext -and -not $script:SuiteUiWorkContext.Finished)
+}
+
+function Request-SuiteUiWorkCancel {
+    # Cancel of the open work dialog. A write is never stopped in the middle: the flag is set and the worker stops
+    # before its next step. Read-only work is dropped at once (BeginStop; no process is stopped).
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='The Cancel button of the work dialog.')]
+    param([switch]$FromClosing)
+    $ctx = $script:SuiteUiWorkContext
+    if (-not $ctx -or $ctx.Finished) { return }
+    $ctx.CancelRequested = $true
+    try { $ctx.Handle.State['Cancel'] = $true } catch { $null = $_ }
+    if ($ctx.ReadOnly) {
+        $ctx.Abandoned = $true
+        $ctx.Finished = $true
+        $ctx.Handle.Discarded = $true
+        if ($ctx.Handle.Timer) { $ctx.Handle.Timer.Stop() }
+        try { [void]$ctx.Handle.PowerShell.BeginStop($null, $null) } catch { $null = $_ }
+        # The stopping pipeline can still hold the runspace, so the runspace is closed. The caller makes a new one.
+        Close-SuiteBgRunspace -Runspace $ctx.Runspace
+        if (-not $FromClosing) { $ctx.Dialog.Close() }
+    }
+    else {
+        $ctx.Button.IsEnabled = $false
+        $ctx.Note.Text = 'Cancel requested. The step that runs now finishes first. No further step starts.'
+        $ctx.Note.Visibility = [System.Windows.Visibility]::Visible
+    }
+}
+
+function Invoke-SuiteUiWork {
+    <#
+    .SYNOPSIS
+        Runs one site action in a background runspace behind a modal progress dialog with a Cancel button.
+
+    .DESCRIPTION
+        The call returns when the work ends, as a modal dialog does. The UI thread keeps its message loop, so the
+        window repaints and Cancel works. The dialog is modal, so a second action cannot start while one runs.
+
+        ScriptBlock runs in the runspace (it is passed as text, so it sees no variable of the caller). It gets the
+        shared State hashtable first, then ArgumentList. It sets State['Result'] (set it as the work goes on, so
+        that a cancelled or failed write still reports what was done), sets State['Progress'] for the dialog text,
+        reads State['Cancel'] between two steps, and calls Add-SuiteWorkItem for each item for the window.
+
+        Cancel, for a write (the default): the flag is set and the dialog stays open until the worker ends. A call
+        that changes the site is never stopped in the middle. The worker reports what was and was not done.
+        Cancel, with -ReadOnly: the dialog closes at once, the work is dropped and the runspace is closed.
+
+        -SiteCode and -SMSProvider connect the runspace to the site when it is not connected.
+
+    .OUTPUTS
+        Result, Error (text or $null), ErrorRecord, CancelRequested, Abandoned (read-only work that was dropped),
+        ConnectFailed, State.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='Runs the work that the caller confirmed.')]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Owner,
+        [Parameter(Mandatory)]$Runspace,
+        [Parameter(Mandatory)][scriptblock]$ScriptBlock,
+        [object[]]$ArgumentList = @(),
+        [string]$SiteCode,
+        [string]$SMSProvider,
+        [string]$Title = 'Working',
+        [string]$Message = 'Working...',
+        [switch]$ReadOnly,
+        [scriptblock]$OnItem
+    )
+    if ($script:SuiteUiWorkContext -and -not $script:SuiteUiWorkContext.Finished) { throw 'Another action is still running.' }
+
+    $dlgXaml = @'
+<Controls:MetroWindow
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:Controls="clr-namespace:MahApps.Metro.Controls;assembly=MahApps.Metro"
+    Title="Working"
+    Width="480" SizeToContent="Height" MinHeight="170"
+    ResizeMode="NoResize"
+    WindowStartupLocation="CenterOwner"
+    TitleCharacterCasing="Normal"
+    ShowIconOnTitleBar="False"
+    ShowCloseButton="False"
+    GlowBrush="{DynamicResource MahApps.Brushes.Accent}"
+    BorderThickness="1">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="pack://application:,,,/MahApps.Metro;component/Styles/Controls.xaml" />
+                <ResourceDictionary Source="pack://application:,,,/MahApps.Metro;component/Styles/Fonts.xaml" />
+                <ResourceDictionary Source="pack://application:,,,/MahApps.Metro;component/Styles/Themes/Dark.Steel.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <!-- The one button style of the dialog, the same as ThemedButtonStyle of the apps: the neutral template, the theme
+                 text color, no color literal. Every dialog button takes it or a style that is based on it. -->
+            <Style x:Key="ThemedButtonStyle" TargetType="Button" BasedOn="{StaticResource MahApps.Styles.Button.Square}">
+                <Setter Property="BorderBrush" Value="{DynamicResource MahApps.Brushes.Gray2}"/>
+                <Setter Property="Template" Value="{DynamicResource SuiteNeutralButtonTemplate}"/>
+                <Setter Property="Foreground" Value="{DynamicResource MahApps.Brushes.ThemeForeground}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="HorizontalContentAlignment" Value="Center"/>
+                <Setter Property="VerticalContentAlignment" Value="Center"/>
+                <Setter Property="Controls:ControlsHelper.ContentCharacterCasing" Value="Normal"/>
+            </Style>
+            <Style x:Key="DialogButton" TargetType="Button" BasedOn="{StaticResource ThemedButtonStyle}">
+                <Setter Property="MinWidth" Value="90"/><Setter Property="Height" Value="32"/>
+                <Setter Property="Margin" Value="0,0,8,0"/>
+            </Style>
+        </ResourceDictionary>
+    </Window.Resources>
+    <Grid Margin="16,12,16,12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <Grid Grid.Row="0" Margin="0,8,0,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Controls:ProgressRing IsActive="True" Width="36" Height="36" Margin="0,0,16,0"
+                                   Foreground="{DynamicResource MahApps.Brushes.Accent}"/>
+            <TextBlock x:Name="txtStep" Grid.Column="1" VerticalAlignment="Center" FontSize="13" TextWrapping="Wrap"/>
+        </Grid>
+        <TextBlock x:Name="txtNote" Grid.Row="1" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8" Visibility="Collapsed"/>
+        <Button x:Name="btnCancel" Grid.Row="2" Content="Cancel" HorizontalAlignment="Right" Margin="0" IsCancel="True"
+                Style="{StaticResource DialogButton}"/>
+    </Grid>
+</Controls:MetroWindow>
+'@
+    [xml]$xml = $dlgXaml
+    $dlg = [System.Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xml))
+    Install-TitleBarDragFallback -Window $dlg
+    $theme = [ControlzEx.Theming.ThemeManager]::Current.DetectTheme($Owner)
+    if ($theme) { [void][ControlzEx.Theming.ThemeManager]::Current.ChangeTheme($dlg, $theme) }
+    $dlg.Owner = $Owner
+    try {
+        $dlg.WindowTitleBrush          = $Owner.WindowTitleBrush
+        $dlg.NonActiveWindowTitleBrush = $Owner.NonActiveWindowTitleBrush
+        $dlg.GlowBrush                 = $Owner.GlowBrush
+        $dlg.NonActiveGlowBrush        = $Owner.NonActiveGlowBrush
+    } catch { $null = $_ }
+    try { Register-SuiteTitleForeground -Window $dlg; Set-SuiteAccentButtonResource -Window $dlg } catch { $null = $_ }
+    $dlg.Title = $Title
+
+    $handle = Start-SuiteBgWork -Runspace $Runspace -ScriptBlock (Get-SuiteUiWorkScript) `
+        -ArgumentList $SiteCode, $SMSProvider, $ScriptBlock.ToString(), $ArgumentList `
+        -OnItem $OnItem -MaxItemsPerTick 200 -OnDone {
+            $c = $script:SuiteUiWorkContext
+            $c.Finished = $true
+            $c.Dialog.Close()
+        }
+    $handle.State['Progress'] = $Message
+
+    $progress = New-Object System.Windows.Threading.DispatcherTimer
+    $progress.Interval = [TimeSpan]::FromMilliseconds(150)
+    $progress.Add_Tick({
+        $c = $script:SuiteUiWorkContext
+        if (-not $c) { return }
+        $text = [string]$c.Handle.State['Progress']
+        if ($c.Step.Text -ne $text) { $c.Step.Text = $text }
+    })
+
+    $ctx = @{
+        Dialog = $dlg; Handle = $handle; Runspace = $Runspace; ReadOnly = [bool]$ReadOnly
+        Step = $dlg.FindName('txtStep'); Note = $dlg.FindName('txtNote'); Button = $dlg.FindName('btnCancel')
+        CancelRequested = $false; Abandoned = $false; Finished = $false
+    }
+    $ctx.Step.Text = $Message
+    $script:SuiteUiWorkContext = $ctx
+
+    $ctx.Button.Add_Click({ Request-SuiteUiWorkCancel })
+    # Alt+F4 acts as Cancel. A write keeps the dialog open until the worker ends, so the result is always reported.
+    $dlg.Add_Closing({
+        param($s, $e)
+        $null = $s
+        $c = $script:SuiteUiWorkContext
+        if (-not $c -or $c.Finished) { return }
+        Request-SuiteUiWorkCancel -FromClosing
+        if (-not $c.Finished) { $e.Cancel = $true }
+    })
+
+    $progress.Start()
+    try {
+        [void]$dlg.ShowDialog()
+    }
+    finally {
+        $progress.Stop()
+        if (-not $ctx.Finished) {
+            # The dialog ended without the worker (the window host is closing). The runspace is not safe to reuse.
+            $ctx.Finished = $true
+            $ctx.Abandoned = $true
+            $handle.Discarded = $true
+            if ($handle.Timer) { $handle.Timer.Stop() }
+            Close-SuiteBgRunspace -Runspace $Runspace
+        }
+        $script:SuiteUiWorkContext = $null
+    }
+
+    $state = $handle.State
+    $errorText = $null
+    if (-not $ctx.Abandoned -and $state['Error']) { $errorText = [string]$state['Error'] }
+    return [pscustomobject]@{
+        Result          = $state['Result']
+        Error           = $errorText
+        ErrorRecord     = $state['ErrorRecord']
+        CancelRequested = [bool]$ctx.CancelRequested
+        Abandoned       = [bool]$ctx.Abandoned
+        ConnectFailed   = [bool]$state['ConnectFailed']
+        State           = $state
+    }
+}
+
+# =============================================================================
 # CM collection widgets: folder tree + picker dialog
 # =============================================================================
 $script:CollectionTreeLeafCount = 0
