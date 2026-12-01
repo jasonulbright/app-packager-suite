@@ -1,6 +1,12 @@
 # Changelog
 
-## [Unreleased]
+## [2026.12.01.0123] - 2026-12-01
+
+## 1 component refreshed: the connection test and the discovery check rows work
+
+### Installer
+
+- Carry app-packager 2026.12.01.0172: Test Connection no longer closes the app, and Jabra Direct downloads again.
 
 ### Added
 
