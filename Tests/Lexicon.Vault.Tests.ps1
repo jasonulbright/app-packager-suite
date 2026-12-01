@@ -9,8 +9,6 @@
 #>
 
 BeforeDiscovery {
-    $vault = if ($env:LEXICON_VAULT) { $env:LEXICON_VAULT } else { 'C:\projects\_vault\wiki\concepts\configmgr-lexicon' }
-    $script:VaultPresent = Test-Path -LiteralPath $vault -PathType Container
     $script:Cases = @('configmgr-lexicon.json', 'lexicon-allowlist.json') | ForEach-Object { @{ Name = $_ } }
 }
 
@@ -20,6 +18,8 @@ BeforeAll {
         [IO.File]::ReadAllText($Path).Replace("`r`n", "`n")
     }
     $script:Vault = if ($env:LEXICON_VAULT) { $env:LEXICON_VAULT } else { 'C:\projects\_vault\wiki\concepts\configmgr-lexicon' }
+    # Read at run time: a variable of BeforeDiscovery does not exist when a test runs.
+    $script:VaultPresent = Test-Path -LiteralPath $script:Vault -PathType Container
     $script:LexDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'lexicon'
 }
 
