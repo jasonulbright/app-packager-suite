@@ -99,6 +99,10 @@
         'Get-SuiteCollectionMemberPlan'
         'Get-SuiteCollectionMemberChunk'
         'Read-SuiteCollectionMember'
+        'Invoke-SuiteUiWork'
+        'Add-SuiteWorkItem'
+        'Test-SuiteWorkCancel'
+        'Test-SuiteUiWorkActive'
 
         # Window test helpers
         'Get-SuiteContrastRatio'
