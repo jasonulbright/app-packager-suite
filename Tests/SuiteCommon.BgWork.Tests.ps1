@@ -142,6 +142,43 @@ Describe 'Close-SuiteBgRunspace' {
         Complete-RunspaceClose -Runspace $rs
     }
 
+    It 'has left the Opened state when it returns' {
+        foreach ($i in 1..5) {
+            $rs = New-SuiteBgRunspace -ModulePath $script:manifest
+            Close-SuiteBgRunspace -Runspace $rs
+            $state = [string]$rs.RunspaceStateInfo.State
+            Complete-RunspaceClose -Runspace $rs
+            $state | Should -Not -Be 'Opened' -Because 'a caller reuses a runspace that reports Opened'
+        }
+    }
+
+    # A stop cannot interrupt Thread.Sleep, so a Close on the thread of the caller returns only when the sleep ends.
+    It 'does not run Close on the thread of the caller' {
+        $rs = New-SuiteBgRunspace -ModulePath $script:manifest
+        $ps = [powershell]::Create()
+        try {
+            $ps.Runspace = $rs
+            $started = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
+            [void]$ps.AddScript({ param($flag) [void]$flag.Add(1); [System.Threading.Thread]::Sleep(5000) }).AddArgument($started)
+            $async = $ps.BeginInvoke()
+            $until = (Get-Date).AddSeconds(10)
+            while ($started.Count -eq 0 -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 20 }
+            $started.Count | Should -Be 1
+
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            Close-SuiteBgRunspace -Runspace $rs
+            $sw.Stop()
+
+            $sw.ElapsedMilliseconds | Should -BeLessThan 2500 -Because 'the pipeline sleeps for 5 seconds'
+            $async.IsCompleted | Should -BeFalse -Because 'the function must return while the pipeline still runs'
+            $rs.RunspaceStateInfo.State | Should -Not -Be 'Opened'
+        }
+        finally {
+            Complete-RunspaceClose -Runspace $rs -TimeoutSec 20
+            $ps.Dispose()
+        }
+    }
+
     # A real host process of the same edition: only the end of a process shows that no thread of the runspace is left.
     It 'lets the process end after the close of a runspace that is <State>' -ForEach @(@{ State = 'idle' }, @{ State = 'busy' }) {
         $child = @'
