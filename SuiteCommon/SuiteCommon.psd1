@@ -103,7 +103,6 @@
         'Add-SuiteWorkItem'
         'Test-SuiteWorkCancel'
         'Test-SuiteUiWorkActive'
-        'Test-SuiteUiWorkActive'
 
         # Window test helpers
         'Get-SuiteContrastRatio'

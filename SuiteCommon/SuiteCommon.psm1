@@ -2979,16 +2979,6 @@ function Test-SuiteUiWorkActive {
     return [bool]($script:SuiteUiWorkContext -and -not $script:SuiteUiWorkContext.Finished)
 }
 
-function Test-SuiteUiWorkActive {
-    <#
-    .SYNOPSIS
-        True while the work dialog of Invoke-SuiteUiWork is open. A window does not close then.
-    #>
-    [CmdletBinding()]
-    param()
-    return [bool]($script:SuiteUiWorkContext -and -not $script:SuiteUiWorkContext.Finished)
-}
-
 function Request-SuiteUiWorkCancel {
     # Cancel of the open work dialog. A write is never stopped in the middle: the flag is set and the worker stops
     # before its next step. Read-only work is dropped at once (BeginStop; no process is stopped).

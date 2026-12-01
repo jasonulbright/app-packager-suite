@@ -182,3 +182,21 @@ Describe 'Invoke-SuiteUiWork in a window' -Skip:(-not $script:AllowWindows) {
         $r.Error | Should -Be 'the site said no'
     }
 }
+
+Describe 'SuiteCommon defines and exports each function once' {
+    BeforeAll { $script:Source = Join-Path (Split-Path -Parent $PSScriptRoot) 'SuiteCommon' }
+
+    It 'defines no function twice' {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:Source 'SuiteCommon.psm1'), [ref]$null, [ref]$null)
+        # The top level of the module only: a local helper of two functions can have one name.
+        $names = @($ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] } | ForEach-Object { $_.Name })
+        $names.Count | Should -BeGreaterThan 50
+        @($names | Group-Object | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name }) | Should -BeNullOrEmpty
+    }
+
+    It 'exports no function twice' {
+        $exports = @((Import-PowerShellDataFile -LiteralPath (Join-Path $script:Source 'SuiteCommon.psd1')).FunctionsToExport)
+        $exports.Count | Should -BeGreaterThan 50
+        @($exports | Group-Object | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name }) | Should -BeNullOrEmpty
+    }
+}
