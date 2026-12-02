@@ -161,6 +161,18 @@ Describe 'Start-SuiteBgWork' {
     BeforeAll {
         $script:Rs = [runspacefactory]::CreateRunspace()
         $script:Rs.Open()
+
+        # Stops a handle of Start-SuiteBgWork and reaps its pipeline, for the teardown of a test (also after a failure).
+        function Remove-TestBgHandle {
+            param($Handle, [int]$TimeoutSec = 30)
+            if (-not $Handle) { return }
+            $yard = @(Stop-SuiteBgWork -Handle $Handle -Discard)
+            $until = (Get-Date).AddSeconds($TimeoutSec)
+            while ($yard.Count -gt 0 -and (Get-Date) -lt $until) {
+                Start-Sleep -Milliseconds 50
+                $yard = @(Stop-SuiteBgWork -Graveyard $yard)
+            }
+        }
     }
     AfterAll {
         try { $script:Rs.Dispose() } catch { $null = $_ }
@@ -205,13 +217,16 @@ Describe 'Start-SuiteBgWork' {
     It 'delivers no item after OnItem discards the work in the same tick' {
         $script:Items = New-Object System.Collections.ArrayList
         $script:H = $null
-        $script:H = Start-SuiteBgWork -Runspace $script:Rs -NoTimer -MaxItemsPerTick 10 `
-            -ScriptBlock { param($State) 1..5 | ForEach-Object { $State['Queue'].Enqueue(@($_)) } } `
-            -OnItem { param($item, $state) [void]$script:Items.Add($item[0]); $script:H.Discarded = $true }
-        $deadline = (Get-Date).AddSeconds(20)
-        while (-not $script:H.State['Done'] -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 20 }
-        Receive-SuiteBgWork -Handle $script:H | Should -BeTrue
-        @($script:Items) | Should -Be @(1)
+        try {
+            $script:H = Start-SuiteBgWork -Runspace $script:Rs -NoTimer -MaxItemsPerTick 10 `
+                -ScriptBlock { param($State) 1..5 | ForEach-Object { $State['Queue'].Enqueue(@($_)) } } `
+                -OnItem { param($item, $state) [void]$script:Items.Add($item[0]); $script:H.Discarded = $true }
+            $deadline = (Get-Date).AddSeconds(20)
+            while (-not $script:H.State['Done'] -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 20 }
+            Receive-SuiteBgWork -Handle $script:H | Should -BeTrue
+            @($script:Items) | Should -Be @(1)
+        }
+        finally { Remove-TestBgHandle -Handle $script:H }
     }
 
     It 'keeps the first non-terminating error of the worker in State.StreamError and leaves State.Error alone' {

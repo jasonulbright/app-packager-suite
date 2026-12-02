@@ -95,18 +95,49 @@ Describe 'Invoke-SuiteUiWork in a window' -Skip:(-not $script:AllowWindows) {
         $script:owner.Show()
         $script:rs = New-SuiteBgRunspace -ModulePath $script:manifest
 
-        # Selects Cancel in the open work dialog after the given time, and counts the ticks of the UI thread.
+        # True when the pipeline is disposed: a disposed PowerShell object refuses a change with an ObjectDisposedException.
+        function Test-PipelineDisposed {
+            param($PowerShell)
+            try { [void]$PowerShell.AddScript('1') }
+            catch {
+                $e = $_.Exception
+                while ($e) {
+                    if ($e -is [System.ObjectDisposedException]) { return $true }
+                    $e = $e.InnerException
+                }
+            }
+            return $false
+        }
+
+        # Selects Cancel in the open work dialog, and counts the ticks of the UI thread. With -Signal the click waits
+        # until the worker has set that key of its state (the worker is inside its read or step), at most -TimeoutMs.
+        # When the signal does not come, the click still happens, so that the call ends, and signalTimedOut is set for
+        # the test to fail on. Without -Signal the click comes after -AfterMs.
         function Start-CancelClick {
-            param([int]$AfterMs)
+            param([int]$AfterMs = 600000, [string]$Signal, [int]$TimeoutMs = 30000)
             $script:clickAt = (Get-Date).AddMilliseconds($AfterMs)
+            $script:clickDeadline = (Get-Date).AddMilliseconds($TimeoutMs)
+            $script:clickSignal = $Signal
             $script:clickDone = $false
+            $script:signalTimedOut = $false
+            $script:clickPipeline = $null
             $script:noteAfterClick = ''
             $t = New-Object System.Windows.Threading.DispatcherTimer
             $t.Interval = [TimeSpan]::FromMilliseconds(100)
             $t.Add_Tick({
                     $script:ticks++
-                    if ($script:clickDone -or (Get-Date) -lt $script:clickAt -or $script:owner.OwnedWindows.Count -eq 0) { return }
+                    if ($script:clickDone -or $script:owner.OwnedWindows.Count -eq 0) { return }
+                    $ctx = & (Get-Module SuiteCommon) { $script:SuiteUiWorkContext }
+                    if ($script:clickSignal) {
+                        if (-not $ctx) { return }
+                        if (-not $ctx.Handle.State[$script:clickSignal]) {
+                            if ((Get-Date) -lt $script:clickDeadline) { return }
+                            $script:signalTimedOut = $true
+                        }
+                    }
+                    elseif ((Get-Date) -lt $script:clickAt) { return }
                     $script:clickDone = $true
+                    if ($ctx) { $script:clickPipeline = $ctx.Handle.PowerShell }
                     $d = $script:owner.OwnedWindows[0]
                     $d.FindName('btnCancel').RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))
                     $script:noteAfterClick = [string]$d.FindName('txtNote').Text
@@ -123,7 +154,7 @@ Describe 'Invoke-SuiteUiWork in a window' -Skip:(-not $script:AllowWindows) {
     It 'returns the result, passes the queued items to the window and keeps the UI thread free' {
         $script:ticks = 0
         $script:items = New-Object System.Collections.Generic.List[string]
-        $t = Start-CancelClick -AfterMs 600000
+        $t = Start-CancelClick
         try {
             $r = Invoke-SuiteUiWork -Owner $script:owner -Runspace $script:rs -OnItem { param($i) $script:items.Add([string]$i) } -ScriptBlock {
                 param($State)
@@ -143,10 +174,11 @@ Describe 'Invoke-SuiteUiWork in a window' -Skip:(-not $script:AllowWindows) {
     }
 
     It 'lets a write finish its step after Cancel, starts no further step and reports what was done' {
-        $t = Start-CancelClick -AfterMs 700
+        $t = Start-CancelClick -Signal 'Entered'
         try {
             $r = Invoke-SuiteUiWork -Owner $script:owner -Runspace $script:rs -ScriptBlock {
                 param($State)
+                $State['Entered'] = $true
                 $done = @()
                 foreach ($step in 1..5) {
                     if (Test-SuiteWorkCancel -State $State) { break }
@@ -157,6 +189,7 @@ Describe 'Invoke-SuiteUiWork in a window' -Skip:(-not $script:AllowWindows) {
             }
         }
         finally { $t.Stop() }
+        $script:signalTimedOut | Should -BeFalse -Because 'the worker never entered its first step'
         $r.CancelRequested | Should -BeTrue
         $r.Abandoned | Should -BeFalse
         @($r.Result).Count | Should -Be 1 -Because 'the running step finishes and the next one does not start'
@@ -166,10 +199,11 @@ Describe 'Invoke-SuiteUiWork in a window' -Skip:(-not $script:AllowWindows) {
 
     It 'drops read-only work at once after Cancel and closes the runspace' {
         $own = New-SuiteBgRunspace -ModulePath $script:manifest
-        $t = Start-CancelClick -AfterMs 500
+        $t = Start-CancelClick -Signal 'Entered'
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
-        try { $r = Invoke-SuiteUiWork -Owner $script:owner -Runspace $own -ReadOnly -ScriptBlock { param($State) Start-Sleep -Seconds 20; $State['Result'] = 'late' } }
+        try { $r = Invoke-SuiteUiWork -Owner $script:owner -Runspace $own -ReadOnly -ScriptBlock { param($State) $State['Entered'] = $true; Start-Sleep -Seconds 20; $State['Result'] = 'late' } }
         finally { $t.Stop() }
+        $script:signalTimedOut | Should -BeFalse -Because 'the worker never entered the read'
         $sw.Elapsed.TotalSeconds | Should -BeLessThan 15
         $r.Abandoned | Should -BeTrue
         $r.CancelRequested | Should -BeTrue
@@ -200,9 +234,10 @@ Describe 'Invoke-SuiteUiWork in a window' -Skip:(-not $script:AllowWindows) {
 
     It 'shows the message of the call from the start and parks the dropped pipeline for disposal' {
         $own = New-SuiteBgRunspace -ModulePath $script:manifest
-        $t = Start-CancelClick -AfterMs 500
-        try { $r = Invoke-SuiteUiWork -Owner $script:owner -Runspace $own -ReadOnly -Message 'Reading the pilot ring...' -ScriptBlock { param($State) Start-Sleep -Seconds 20 } }
+        $t = Start-CancelClick -Signal 'Entered'
+        try { $r = Invoke-SuiteUiWork -Owner $script:owner -Runspace $own -ReadOnly -Message 'Reading the pilot ring...' -ScriptBlock { param($State) $State['Entered'] = $true; Start-Sleep -Seconds 20 } }
         finally { $t.Stop() }
+        $script:signalTimedOut | Should -BeFalse -Because 'the worker never entered the read'
         $r.Abandoned | Should -BeTrue
         $r.State['Progress'] | Should -Be 'Reading the pilot ring...'
         $yard = @(& (Get-Module SuiteCommon) { $script:SuiteUiWorkYard })
@@ -212,6 +247,8 @@ Describe 'Invoke-SuiteUiWork in a window' -Skip:(-not $script:AllowWindows) {
             $yard = @(& (Get-Module SuiteCommon) { $script:SuiteUiWorkYard = @(Stop-SuiteBgWork -Graveyard $script:SuiteUiWorkYard); $script:SuiteUiWorkYard })
         }
         $yard.Count | Should -Be 0 -Because 'the stopped pipeline is disposed'
+        $script:clickPipeline | Should -Not -BeNullOrEmpty
+        Test-PipelineDisposed $script:clickPipeline | Should -BeTrue -Because 'the original pipeline of the dropped work is disposed'
     }
 }
 

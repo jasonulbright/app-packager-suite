@@ -30,11 +30,38 @@ BeforeAll {
         }
     }
 
+    # Stops a handle of Start-SuiteBgWork and reaps its pipeline, for the teardown of a test (also after a failure).
+    function Remove-TestBgHandle {
+        param($Handle, [int]$TimeoutSec = 30)
+        if (-not $Handle) { return }
+        $yard = @(Stop-SuiteBgWork -Handle $Handle -Discard)
+        $until = (Get-Date).AddSeconds($TimeoutSec)
+        while ($yard.Count -gt 0 -and (Get-Date) -lt $until) {
+            Start-Sleep -Milliseconds 50
+            $yard = @(Stop-SuiteBgWork -Graveyard $yard)
+        }
+    }
+
+    # True when the pipeline is disposed: a disposed PowerShell object refuses a change with an ObjectDisposedException.
+    function Test-PipelineDisposed {
+        param($PowerShell)
+        try { [void]$PowerShell.AddScript('1') }
+        catch {
+            $e = $_.Exception
+            while ($e) {
+                if ($e -is [System.ObjectDisposedException]) { return $true }
+                $e = $e.InnerException
+            }
+        }
+        return $false
+    }
+
     # A runspace with stubs of the site commands. Connect-CMSite counts its calls in the variable that is named by
-    # RV_CONNECT_CALLS, Disconnect-CMSite counts in RV_DISCONNECT_CALLS, and the stub of the connection sleeps, so
-    # that a test can act while the worker is connecting.
+    # RV_CONNECT_CALLS, and Disconnect-CMSite counts in RV_DISCONNECT_CALLS. The stub of the connection waits on a
+    # release signal of the test, at most RV_CONNECT_MS, so that a test can act while the worker is connecting.
+    # Without -Hold the signal is set at once. Open-StubConnection sets it, and every test sets it in its finally block.
     function New-StubRunspace {
-        param([int]$ConnectMs = 1500, [bool]$Connected = $true, [string]$InfoProvider = 'prov')
+        param([int]$ConnectMs = 30000, [bool]$Connected = $true, [string]$InfoProvider = 'prov', [switch]$Hold)
         $rs = New-SuiteBgRunspace -ModulePath $script:manifest
         $env:RV_CONNECT_CALLS = '0'
         $env:RV_DISCONNECT_CALLS = '0'
@@ -43,6 +70,8 @@ BeforeAll {
         $env:RV_CONNECT_MS = [string]$ConnectMs
         $env:RV_CONNECTED = [string]$Connected
         $env:RV_INFO_PROVIDER = $InfoProvider
+        $script:RvRelease = New-Object System.Threading.ManualResetEventSlim (-not $Hold)
+        $rs.SessionStateProxy.SetVariable('RvRelease', $script:RvRelease)
         $stubs = [powershell]::Create()
         $stubs.Runspace = $rs
         [void]$stubs.AddScript({
@@ -53,7 +82,9 @@ BeforeAll {
                     param($SiteCode, $SMSProvider)
                     $env:RV_CONNECT_CALLS = [string]([int]$env:RV_CONNECT_CALLS + 1)
                     $env:RV_CONNECT_PROVIDER = [string]$SMSProvider
-                    Start-Sleep -Milliseconds ([int]$env:RV_CONNECT_MS)
+                    # Short waits, so that a stop of the pipeline ends the stub between two of them.
+                    $deadline = (Get-Date).AddMilliseconds([int]$env:RV_CONNECT_MS)
+                    do { $released = $global:RvRelease.Wait(25) } until ($released -or (Get-Date) -ge $deadline)
                     $true
                 }
             })
@@ -61,10 +92,16 @@ BeforeAll {
         $stubs.Dispose()
         return $rs
     }
+
+    # Lets the stub of Connect-CMSite return.
+    function Open-StubConnection {
+        if ($script:RvRelease) { $script:RvRelease.Set() }
+    }
 }
 
 AfterAll {
     Get-Module SuiteCommon | Remove-Module -Force -ErrorAction SilentlyContinue
+    $script:RvRelease = $null
     $env:RV_CONNECT_CALLS = $null
     $env:RV_DISCONNECT_CALLS = $null
     $env:RV_CONNECT_PROVIDER = $null
@@ -179,14 +216,19 @@ Describe 'An error that the work writes without throwing' {
     }
 
     It 'does not stop the work under -ErrorAction Continue: the next steps run and each error is counted' {
+        # A child of a new test directory that the test does not create: the same on every machine and drive layout.
+        $dir = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        [void](New-Item -ItemType Directory -Path $dir -Force)
+        $missing = Join-Path $dir 'not-created'
+        Test-Path -LiteralPath $missing | Should -BeFalse
         $work = {
-            param($State)
+            param($State, $Missing)
             Write-Error 'first error' -ErrorAction Continue
             $State['Result'] = 'step 2 ran'
-            $null = Get-Item -LiteralPath 'Z:\no\such\path\rv' -ErrorAction Continue
+            $null = Get-Item -LiteralPath $Missing -ErrorAction Continue
             $State['Last'] = 'step 3 ran'
         }
-        $h = Start-SuiteBgWork -Runspace $script:rsErr -ScriptBlock $script:worker -ArgumentList '', '', $work.ToString(), @() -NoTimer
+        $h = Start-SuiteBgWork -Runspace $script:rsErr -ScriptBlock $script:worker -ArgumentList '', '', $work.ToString(), @($missing) -NoTimer
         Wait-Handle $h
         $h.State['Result'] | Should -Be 'step 2 ran'
         $h.State['Last'] | Should -Be 'step 3 ran'
@@ -216,12 +258,16 @@ Describe 'An error that the work writes without throwing' {
         $script:delivered = 0
         $script:cancelHandle = $null
         $onItem = { param($Item, $State) $script:delivered++; $script:cancelHandle.Discarded = $true }
-        $h = Start-SuiteBgWork -Runspace $script:rsErr -ScriptBlock $work -OnItem $onItem -MaxItemsPerTick 200 -NoTimer
-        $script:cancelHandle = $h
-        $until = (Get-Date).AddSeconds(30)
-        while (-not $h.State['Done'] -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 50 }
-        Receive-SuiteBgWork -Handle $h | Should -BeTrue
-        $script:delivered | Should -Be 1
+        $h = $null
+        try {
+            $h = Start-SuiteBgWork -Runspace $script:rsErr -ScriptBlock $work -OnItem $onItem -MaxItemsPerTick 200 -NoTimer
+            $script:cancelHandle = $h
+            $until = (Get-Date).AddSeconds(30)
+            while (-not $h.State['Done'] -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 50 }
+            Receive-SuiteBgWork -Handle $h | Should -BeTrue
+            $script:delivered | Should -Be 1
+        }
+        finally { Remove-TestBgHandle -Handle $h }
     }
 
     It 'does not call OnDone for work that was discarded in the tick that would end it' {
@@ -230,13 +276,17 @@ Describe 'An error that the work writes without throwing' {
         $work = { param($State) $State['Queue'].Enqueue(1) }
         $onItem = { param($Item, $State) $script:cancelHandle2.Discarded = $true }
         $onDone = { param($State) $script:doneCalls++ }
-        $h = Start-SuiteBgWork -Runspace $script:rsErr -ScriptBlock $work -OnItem $onItem -OnDone $onDone -MaxItemsPerTick 10 -NoTimer
-        $script:cancelHandle2 = $h
-        $until = (Get-Date).AddSeconds(30)
-        while (-not $h.State['Done'] -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 50 }
-        Receive-SuiteBgWork -Handle $h | Should -BeTrue
-        $script:doneCalls | Should -Be 0
-        $h.Finished | Should -BeFalse
+        $h = $null
+        try {
+            $h = Start-SuiteBgWork -Runspace $script:rsErr -ScriptBlock $work -OnItem $onItem -OnDone $onDone -MaxItemsPerTick 10 -NoTimer
+            $script:cancelHandle2 = $h
+            $until = (Get-Date).AddSeconds(30)
+            while (-not $h.State['Done'] -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 50 }
+            Receive-SuiteBgWork -Handle $h | Should -BeTrue
+            $script:doneCalls | Should -Be 0
+            $h.Finished | Should -BeFalse
+        }
+        finally { Remove-TestBgHandle -Handle $h }
     }
 }
 
@@ -247,13 +297,14 @@ Describe 'The site connection of the worker script' {
     }
 
     It 'enters the site drive again when the location is not on it, and marks the connection phase' {
-        $rs = New-StubRunspace -ConnectMs 1500
+        $rs = New-StubRunspace -Hold
         try {
             $h = Start-SuiteBgWork -Runspace $rs -ScriptBlock $script:worker -ArgumentList 'ABC', 'prov', $script:work.ToString(), @() -NoTimer
             $sawConnecting = $false
             $until = (Get-Date).AddSeconds(30)
             while (-not (Receive-SuiteBgWork -Handle $h)) {
-                if ($h.State['Connecting']) { $sawConnecting = $true }
+                # The connection is held until the test has seen the phase.
+                if ($h.State['Connecting']) { $sawConnecting = $true; Open-StubConnection }
                 if ((Get-Date) -gt $until) { throw 'The background work did not end.' }
                 Start-Sleep -Milliseconds 25
             }
@@ -262,11 +313,11 @@ Describe 'The site connection of the worker script' {
             $h.State['Result'] | Should -Be 'ran'
             [int]$env:RV_CONNECT_CALLS | Should -Be 1
         }
-        finally { $rs.Close(); $rs.Dispose() }
+        finally { Open-StubConnection; $rs.Close(); $rs.Dispose() }
     }
 
     It 'makes no connection when Cancel was set before the worker started' {
-        $rs = New-StubRunspace -ConnectMs 200
+        $rs = New-StubRunspace
         try {
             $gate = {
                 param($State, $WorkerText, $WorkText)
@@ -283,7 +334,7 @@ Describe 'The site connection of the worker script' {
     }
 
     It 'connects when the provider is blank, and does not disconnect a connection for a blank provider' {
-        $rs = New-StubRunspace -ConnectMs 50
+        $rs = New-StubRunspace
         try {
             $h = Start-SuiteBgWork -Runspace $rs -ScriptBlock $script:worker -ArgumentList 'ABC', '', $script:work.ToString(), @() -NoTimer
             Wait-Handle $h
@@ -295,7 +346,7 @@ Describe 'The site connection of the worker script' {
     }
 
     It 'disconnects a connection of another provider when a provider is given' {
-        $rs = New-StubRunspace -ConnectMs 50
+        $rs = New-StubRunspace
         try {
             $h = Start-SuiteBgWork -Runspace $rs -ScriptBlock $script:worker -ArgumentList 'ABC', 'other', $script:work.ToString(), @() -NoTimer
             Wait-Handle $h
@@ -306,7 +357,7 @@ Describe 'The site connection of the worker script' {
     }
 
     It 'does not run the work when the UI thread dropped it during the connection' {
-        $rs = New-StubRunspace -ConnectMs 1500
+        $rs = New-StubRunspace -Hold
         try {
             $h = Start-SuiteBgWork -Runspace $rs -ScriptBlock $script:worker -ArgumentList 'ABC', 'prov', $script:work.ToString(), @() -NoTimer
             $until = (Get-Date).AddSeconds(30)
@@ -316,27 +367,48 @@ Describe 'The site connection of the worker script' {
             [System.Threading.Monitor]::Enter($h.State['Gate'])
             try { $h.State['Cancel'] = $true; $h.State['Dropped'] = $true }
             finally { [System.Threading.Monitor]::Exit($h.State['Gate']) }
+            # The connection ends after the drop, as in the case that this test names.
+            Open-StubConnection
             Wait-Handle $h
             $h.State['Cancelled'] | Should -BeTrue
             $h.State['Result'] | Should -BeNullOrEmpty
         }
-        finally { $rs.Close(); $rs.Dispose() }
+        finally { Open-StubConnection; $rs.Close(); $rs.Dispose() }
     }
 
     It 'takes no phase for a cancel that comes after the connection: the work runs to its next check' {
-        $rs = New-StubRunspace -ConnectMs 50
+        $rs = New-StubRunspace
         try {
-            $slow = { param($State) $State['Started'] = $true; $until = (Get-Date).AddSeconds(20); while (-not $State['Cancel'] -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 20 }; $State['Result'] = 'stopped by flag' }
+            $slow = {
+                param($State)
+                $State['Started'] = $true
+                $until = (Get-Date).AddSeconds(20)
+                while (-not $State['Cancel'] -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 20 }
+                if ($State['Cancel']) { $State['Result'] = 'stopped by flag' }
+                else { $State['Result'] = 'deadline expired without Cancel' }
+            }
             $h = Start-SuiteBgWork -Runspace $rs -ScriptBlock $script:worker -ArgumentList 'ABC', 'prov', $slow.ToString(), @() -NoTimer
             $until = (Get-Date).AddSeconds(30)
             while (-not $h.State['Started'] -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 20 }
+            $h.State['Started'] | Should -BeTrue -Because 'the write has to run before the Cancel'
             $h.State['Connecting'] | Should -BeFalse
-            $h.State['Cancel'] = $true
+            $ctx = @{
+                Dialog = [pscustomobject]@{ }; Handle = $h; Runspace = $rs; ReadOnly = $false
+                Button = [pscustomobject]@{ IsEnabled = $true }; Note = [pscustomobject]@{ Text = ''; Visibility = $null }
+                CancelRequested = $false; Abandoned = $false; Finished = $false; NoSiteChange = $false
+            }
+            # The note of the dialog takes a Visibility value of WPF.
+            Add-Type -AssemblyName PresentationCore, WindowsBase
+            try { & (Get-Module SuiteCommon) { param($c) $script:SuiteUiWorkContext = $c; Request-SuiteUiWorkCancel } $ctx }
+            finally { & (Get-Module SuiteCommon) { $script:SuiteUiWorkContext = $null } }
+            $ctx.CancelRequested | Should -BeTrue
+            $ctx.Abandoned | Should -BeFalse
+            $ctx.Button.IsEnabled | Should -BeFalse
             Wait-Handle $h
             $h.State['Dropped'] | Should -BeNullOrEmpty
             $h.State['Result'] | Should -Be 'stopped by flag'
         }
-        finally { $rs.Close(); $rs.Dispose() }
+        finally { Open-StubConnection; $rs.Close(); $rs.Dispose() }
     }
 }
 
@@ -347,7 +419,7 @@ Describe 'Request-SuiteUiWorkCancel during the connection' {
     }
 
     It 'drops a write at once, marks that the site was not changed, and the work never starts' {
-        $rs = New-StubRunspace -ConnectMs 20000
+        $rs = New-StubRunspace -Hold
         try {
             $h = Start-SuiteBgWork -Runspace $rs -ScriptBlock $script:worker -ArgumentList 'ABC', 'prov', $script:work.ToString(), @() -NoTimer
             $until = (Get-Date).AddSeconds(30)
@@ -363,12 +435,15 @@ Describe 'Request-SuiteUiWorkCancel during the connection' {
             $ctx.Finished | Should -BeTrue
             $h.Discarded | Should -BeTrue
             $h.State['Dropped'] | Should -BeTrue
+            # The held connection ends after the drop. The work must not start.
+            Open-StubConnection
             $until = (Get-Date).AddSeconds(30)
             while ([string]$h.PowerShell.InvocationStateInfo.State -notin 'Stopped', 'Completed', 'Failed' -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 50 }
             $h.State['Result'] | Should -BeNullOrEmpty
         }
         finally {
             & (Get-Module SuiteCommon) { $script:SuiteUiWorkContext = $null }
+            Open-StubConnection
             try { $rs.Dispose() } catch { $null = $_ }
         }
     }
@@ -414,6 +489,7 @@ Describe 'Abandoned pipelines' {
         [string]$ps.InvocationStateInfo.State | Should -Be 'NotStarted'
         $yard = @(Stop-SuiteBgWork -PowerShell $ps)
         $yard.Count | Should -Be 0
+        Test-PipelineDisposed $ps | Should -BeTrue -Because 'the pipeline that never started is disposed'
     }
 
     It 'are disposed after they have stopped' {
@@ -433,6 +509,7 @@ Describe 'Abandoned pipelines' {
                 $yard = @(Stop-SuiteBgWork -Graveyard $yard)
             }
             $yard.Count | Should -Be 0
+            Test-PipelineDisposed $ps | Should -BeTrue -Because 'the stopped pipeline is disposed'
         }
         finally { $rs.Close(); $rs.Dispose() }
     }
