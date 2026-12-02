@@ -1,5 +1,14 @@
 # Changelog
 
+## [2026.12.02.0126] - 2026-12-02
+
+## 2 components refreshed: audit fixes in Site Hygiene and a share check setting
+
+### Installer
+
+- Carry app-packager 2026.12.02.0174: the setting Verify the content on the file share with SHA-256.
+- Carry site-hygiene 2026.12.02.0046: nine audit defects fixed.
+
 ## [2026.12.02.0125] - 2026-12-02
 
 ## 11 components refreshed: tool windows no longer freeze during site work
