@@ -1,6 +1,22 @@
 # Changelog
 
-## [Unreleased]
+## [2026.12.02.0125] - 2026-12-02
+
+## 11 components refreshed: tool windows no longer freeze during site work
+
+### Installer
+
+- Carry deployment-helper 2026.12.01.0033.
+- Carry collection-and-compliance-manager 2026.12.01.0033.
+- Carry collection-manager 2026.12.01.0037.
+- Carry device-inspector 2026.12.01.0021.
+- Carry detection-tester 2026.12.01.0029.
+- Carry dp-content-manager 2026.12.01.0028.
+- Carry update-planner 2026.12.01.0018.
+- Carry pivots-and-scripts 2026.12.01.0021.
+- Carry installer-analysis 2026.12.01.0034.
+- Carry maintenance-window-manager 2026.12.01.0028.
+- Carry site-hygiene 2026.12.01.0045.
 
 ### Fixed
 
