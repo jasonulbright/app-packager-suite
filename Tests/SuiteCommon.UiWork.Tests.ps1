@@ -181,6 +181,38 @@ Describe 'Invoke-SuiteUiWork in a window' -Skip:(-not $script:AllowWindows) {
         $r = Invoke-SuiteUiWork -Owner $script:owner -Runspace $script:rs -ScriptBlock { throw 'the site said no' }
         $r.Error | Should -Be 'the site said no'
     }
+
+    It 'returns a non-terminating error of the work together with the partial result' {
+        $r = Invoke-SuiteUiWork -Owner $script:owner -Runspace $script:rs -ScriptBlock { param($State) $State['Result'] = 'step 1 done'; Write-Error 'second write failed' -ErrorAction Continue }
+        $r.Result | Should -Be 'step 1 done'
+        $r.Error | Should -Be 'second write failed'
+        [string]$r.ErrorRecord | Should -Be 'second write failed'
+        $r.StreamErrorCount | Should -Be 1
+    }
+
+    It 'does not stop the work at an error that it writes under -ErrorAction Continue' {
+        $r = Invoke-SuiteUiWork -Owner $script:owner -Runspace $script:rs -ScriptBlock { param($State) Write-Error 'first' -ErrorAction Continue; $State['Result'] = 'step 2 ran'; Write-Error 'second' -ErrorAction Continue }
+        $r.Result | Should -Be 'step 2 ran'
+        $r.Error | Should -Be 'first'
+        $r.StreamErrorCount | Should -Be 2
+        $r.CancelRequested | Should -BeFalse
+    }
+
+    It 'shows the message of the call from the start and parks the dropped pipeline for disposal' {
+        $own = New-SuiteBgRunspace -ModulePath $script:manifest
+        $t = Start-CancelClick -AfterMs 500
+        try { $r = Invoke-SuiteUiWork -Owner $script:owner -Runspace $own -ReadOnly -Message 'Reading the pilot ring...' -ScriptBlock { param($State) Start-Sleep -Seconds 20 } }
+        finally { $t.Stop() }
+        $r.Abandoned | Should -BeTrue
+        $r.State['Progress'] | Should -Be 'Reading the pilot ring...'
+        $yard = @(& (Get-Module SuiteCommon) { $script:SuiteUiWorkYard })
+        $deadline = (Get-Date).AddSeconds(20)
+        while ($yard.Count -gt 0 -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 200
+            $yard = @(& (Get-Module SuiteCommon) { $script:SuiteUiWorkYard = @(Stop-SuiteBgWork -Graveyard $script:SuiteUiWorkYard); $script:SuiteUiWorkYard })
+        }
+        $yard.Count | Should -Be 0 -Because 'the stopped pipeline is disposed'
+    }
 }
 
 Describe 'SuiteCommon defines and exports each function once' {

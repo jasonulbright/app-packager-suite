@@ -201,4 +201,32 @@ Describe 'Start-SuiteBgWork' {
         Receive-SuiteBgWork -Handle $h | Should -BeTrue
         $script:DoneCount | Should -Be 0
     }
+
+    It 'delivers no item after OnItem discards the work in the same tick' {
+        $script:Items = New-Object System.Collections.ArrayList
+        $script:H = $null
+        $script:H = Start-SuiteBgWork -Runspace $script:Rs -NoTimer -MaxItemsPerTick 10 `
+            -ScriptBlock { param($State) 1..5 | ForEach-Object { $State['Queue'].Enqueue(@($_)) } } `
+            -OnItem { param($item, $state) [void]$script:Items.Add($item[0]); $script:H.Discarded = $true }
+        $deadline = (Get-Date).AddSeconds(20)
+        while (-not $script:H.State['Done'] -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 20 }
+        Receive-SuiteBgWork -Handle $script:H | Should -BeTrue
+        @($script:Items) | Should -Be @(1)
+    }
+
+    It 'keeps the first non-terminating error of the worker in State.StreamError and leaves State.Error alone' {
+        $h = Start-SuiteBgWork -Runspace $script:Rs -NoTimer -ScriptBlock { param($State) $State['Result'] = 'one'; Write-Error 'second write failed' -ErrorAction Continue }
+        $deadline = (Get-Date).AddSeconds(20)
+        while (-not (Receive-SuiteBgWork -Handle $h) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 50 }
+        $h.State['Result'] | Should -Be 'one'
+        $h.State['Error'] | Should -BeNullOrEmpty
+        $h.State['StreamError'].Exception.Message | Should -Be 'second write failed'
+    }
+
+    It 'seeds the progress text before the worker starts' {
+        $h = Start-SuiteBgWork -Runspace $script:Rs -NoTimer -InitialProgress 'Working...' -ScriptBlock { param($State) $State['Seen'] = $State['Progress'] }
+        $deadline = (Get-Date).AddSeconds(20)
+        while (-not (Receive-SuiteBgWork -Handle $h) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 50 }
+        $h.State['Seen'] | Should -Be 'Working...'
+    }
 }
