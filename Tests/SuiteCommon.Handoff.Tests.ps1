@@ -19,7 +19,7 @@ BeforeAll {
     $script:Now = [datetime]::SpecifyKind([datetime]'2026-11-23 12:00:00', [DateTimeKind]::Utc)
 
     function New-PlanJson {
-        param([string]$Created = '2026-11-23T10:00:00Z', [int]$Version = 1, [string]$Format = 'SuiteRingPlan', [string]$Site = 'AB1', [switch]$NoCreated, [string]$Extra = '')
+        param([string]$Created = '2026-11-23T10:00:00Z', [long]$Version = 1, [string]$Format = 'SuiteRingPlan', [string]$Site = 'AB1', [switch]$NoCreated, [string]$Extra = '')
         $c = if ($NoCreated) { '' } else { '"CreatedUtc": "' + $Created + '",' }
         return ('{{ "Format": "{0}", "SchemaVersion": {1}, {2} "Producer": {{ "Name": "UpdatePlanner", "Version": "1.2.3" }}, "Site": {{ "SiteCode": "{3}" }}, "Name": "UpdatePlanner-a1", "Rings": [ ] {4} }}' -f $Format, $Version, $c, $Site, $Extra)
     }
@@ -37,6 +37,17 @@ Context 'Get-SuiteHandoffPath' {
         { Get-SuiteHandoffPath -SiteCode 'AB1' -Kind '..\x' -DataRoot 'C:\data' } | Should -Throw
         { Get-SuiteHandoffPath -SiteCode 'AB1' -Kind 'Ring' -DataRoot 'C:\data' } | Should -Throw
         { Get-SuiteHandoffPath -SiteCode 'A B' -Kind 'ring-plan' -DataRoot 'C:\data' } | Should -Throw
+    }
+    It 'refuses a Windows device name as the kind' {
+        foreach ($k in 'con', 'nul', 'aux', 'prn', 'com1', 'lpt9') {
+            { Get-SuiteHandoffPath -SiteCode 'AB1' -Kind $k -DataRoot 'C:\data' } | Should -Throw -Because $k
+        }
+        Get-SuiteHandoffPath -SiteCode 'AB1' -Kind 'console' -DataRoot 'C:\data' | Should -Be 'C:\data\sites\AB1\handoff\console.json'
+    }
+    It 'returns a native full path for a relative data root' {
+        $p = Get-SuiteHandoffPath -SiteCode 'AB1' -Kind 'ring-plan' -DataRoot '.\rel'
+        [IO.Path]::IsPathRooted($p) | Should -BeTrue
+        $p | Should -Be (Join-Path (Join-Path (Get-Location).ProviderPath 'rel') 'sites\AB1\handoff\ring-plan.json')
     }
     It 'creates nothing' {
         $root = Join-Path $TestDrive 'nothing'
@@ -75,6 +86,51 @@ Context 'Write-SuiteHandoff' {
         $root = Join-Path $TestDrive 'w4'
         (Write-SuiteHandoff -SiteCode 'AB1' -Kind 'ring-plan' -Json '[1,2]' -DataRoot $root).Ok | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $root 'sites') | Should -BeFalse
+    }
+    It 'refuses a root array, also an array of one object' {
+        $root = Join-Path $TestDrive 'w4b'
+        foreach ($json in ('[' + (New-PlanJson) + ']'), ('  [' + (New-PlanJson) + ', ' + (New-PlanJson) + ']')) {
+            $r = Write-SuiteHandoff -SiteCode 'AB1' -Kind 'ring-plan' -Json $json -DataRoot $root
+            $r.Ok | Should -BeFalse
+            $r.Message | Should -Match 'not a JSON object'
+        }
+        Test-Path -LiteralPath (Join-Path $root 'sites') | Should -BeFalse
+    }
+    It 'refuses text that nests deeper than the scan reaches, and takes a text that the scan covers' {
+        $root = Join-Path $TestDrive 'w4c'
+        $deep = '"x"'; foreach ($i in 1..16) { $deep = '{ "a": ' + $deep + ' }' }
+        $r = Write-SuiteHandoff -SiteCode 'AB1' -Kind 'ring-plan' -Json $deep -DataRoot $root
+        $r.Ok | Should -BeFalse
+        $r.Message | Should -Match 'deeper than 12'
+        $deepSecret = '{ "password": "v" }'; foreach ($i in 1..16) { $deepSecret = '{ "a": ' + $deepSecret + ' }' }
+        (Write-SuiteHandoff -SiteCode 'AB1' -Kind 'ring-plan' -Json $deepSecret -DataRoot $root).Ok | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $root 'sites') | Should -BeFalse
+        $ok = '"x"'; foreach ($i in 1..5) { $ok = '{ "a": ' + $ok + ' }' }
+        (Write-SuiteHandoff -SiteCode 'AB1' -Kind 'ring-plan' -Json $ok -DataRoot $root).Ok | Should -BeTrue
+    }
+    It 'writes to a relative data root in the location of the runspace' {
+        $dir = Join-Path $TestDrive 'w4d'
+        [void](New-Item -ItemType Directory -Path $dir -Force)
+        Push-Location -LiteralPath $dir
+        try {
+            $r = Write-SuiteHandoff -SiteCode 'AB1' -Kind 'ring-plan' -Json (New-PlanJson) -DataRoot '.\data'
+            $r.Ok | Should -BeTrue
+            $r.Path | Should -Be (Join-Path $dir 'data\sites\AB1\handoff\ring-plan.json')
+            Test-Path -LiteralPath $r.Path | Should -BeTrue
+            (Read-SuiteHandoff -Path '.\data\sites\AB1\handoff\ring-plan.json' -NowUtc $script:Now).Status | Should -Be 'Ok'
+        }
+        finally { Pop-Location }
+    }
+    It 'writes to a data root on a file system drive' {
+        $dir = Join-Path $TestDrive 'w4e'
+        [void](New-Item -ItemType Directory -Path $dir -Force)
+        $null = New-PSDrive -Name SuiteHoLab -PSProvider FileSystem -Root $dir -Scope Global
+        try {
+            $r = Write-SuiteHandoff -SiteCode 'AB1' -Kind 'ring-plan' -Json (New-PlanJson) -DataRoot 'SuiteHoLab:\'
+            $r.Ok | Should -BeTrue -Because $r.Message
+            Test-Path -LiteralPath (Join-Path $dir 'sites\AB1\handoff\ring-plan.json') | Should -BeTrue
+        }
+        finally { Remove-PSDrive -Name SuiteHoLab -Scope Global -ErrorAction SilentlyContinue }
     }
     It 'refuses a property that may hold a secret, at any depth' {
         $root = Join-Path $TestDrive 'w5'
@@ -136,6 +192,41 @@ Context 'Read-SuiteHandoff' {
             $r.Status | Should -Be 'Malformed' -Because "text: $text"
             $r.Message | Should -Match 'JSON'
             $r.Data | Should -BeNullOrEmpty
+        }
+    }
+    It 'refuses a root array, also an array of one object' {
+        foreach ($text in ('[' + (New-PlanJson) + ']'), ('  [' + (New-PlanJson) + ', ' + (New-PlanJson) + ']')) {
+            [IO.File]::WriteAllText($script:Path, $text)
+            $r = Read-SuiteHandoff -Path $script:Path -NowUtc $script:Now
+            $r.Status | Should -Be 'Malformed'
+            $r.Message | Should -Match 'not a JSON object'
+            $r.Data | Should -BeNullOrEmpty
+        }
+    }
+    It 'refuses a creation time that is an array' {
+        [IO.File]::WriteAllText($script:Path, ((New-PlanJson) -replace '"CreatedUtc": "2026-11-23T10:00:00Z"', '"CreatedUtc": [ "2026-11-23T10:00:00Z" ]'))
+        (Read-SuiteHandoff -Path $script:Path -NowUtc $script:Now).Status | Should -Be 'NoDate'
+    }
+    It 'reads a relative path against the location of the runspace' {
+        $dir = Join-Path $TestDrive 'rel'
+        [void](New-Item -ItemType Directory -Path $dir -Force)
+        [IO.File]::WriteAllText((Join-Path $dir 'plan.json'), (New-PlanJson))
+        Push-Location -LiteralPath $dir
+        try { (Read-SuiteHandoff -Path '.\plan.json' -NowUtc $script:Now).Status | Should -Be 'Ok' }
+        finally { Pop-Location }
+    }
+    It 'reports a schema version above the Int32 range as too new' {
+        [IO.File]::WriteAllText($script:Path, (New-PlanJson -Version 2147483648))
+        $r = Read-SuiteHandoff -Path $script:Path -ExpectedKind 'SuiteRingPlan' -KnownSchemaVersion 1 -NowUtc $script:Now
+        $r.Status | Should -Be 'TooNew'
+        $r.Message | Should -Match 'version 2147483648'
+        $r.Message | Should -Match 'knows version 1'
+        $r.Data | Should -BeNullOrEmpty
+    }
+    It 'keeps a schema version that is not a whole number on the malformed path' {
+        foreach ($v in '"abc"', '1.5', '-3') {
+            [IO.File]::WriteAllText($script:Path, ((New-PlanJson) -replace '"SchemaVersion": 1', ('"SchemaVersion": ' + $v)))
+            (Read-SuiteHandoff -Path $script:Path -NowUtc $script:Now).Status | Should -Be 'Malformed' -Because $v
         }
     }
     It 'refuses a file of another kind' {

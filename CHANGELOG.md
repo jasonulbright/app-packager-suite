@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- Fix review findings in the background work of SuiteCommon: error output, handoff files and cancel.
+
 ## [2026.12.01.0124] - 2026-12-01
 
 ## 1 component refreshed: faster publish to the file share
