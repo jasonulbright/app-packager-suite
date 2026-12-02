@@ -1,5 +1,17 @@
 # Changelog
 
+## [2026.12.01.0124] - 2026-12-01
+
+## 1 component refreshed: faster publish to the file share
+
+### Installer
+
+- Carry app-packager 2026.12.01.0173: packaging no longer hashes the content on the file share.
+
+### Fixed
+
+- SuiteCommon: `Close-SuiteBgRunspace` ends the thread of the background session. In PowerShell 7 that thread kept the process alive after its work ended, and the process could then end with a `NullReferenceException`.
+
 ## [2026.12.01.0123] - 2026-12-01
 
 ## 1 component refreshed: the connection test and the discovery check rows work
@@ -12,10 +24,6 @@
 
 - SuiteCommon: `Invoke-SuiteUiWork` runs a site action in a background session behind a progress dialog with Cancel. A call that changes the site is not stopped in the middle; read-only work is dropped at once.
 - SuiteCommon: `Add-SuiteWorkItem`, `Test-SuiteWorkCancel` and `Test-SuiteUiWorkActive`.
-
-### Fixed
-
-- SuiteCommon: `Close-SuiteBgRunspace` ends the thread of the background session. In PowerShell 7 that thread kept the process alive after its work ended, and the process could then end with a `NullReferenceException`.
 
 ## [2026.11.26.0122] - 2026-11-26
 
