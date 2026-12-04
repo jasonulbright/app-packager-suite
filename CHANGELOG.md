@@ -1,5 +1,14 @@
 # Changelog
 
+## [2026.12.04.0127] - 2026-12-04
+
+## 1 component refreshed: government clouds for Intune and one Tableau share folder
+
+### Installer
+
+- Carry app-packager 2026.12.04.0176: GCC High and DoD Intune tenants (thanks bignem).
+- Put the content of the three Tableau applications in the Salesforce share folder.
+
 ## [2026.12.02.0126] - 2026-12-02
 
 ## 2 components refreshed: audit fixes in Site Hygiene and a share check setting
