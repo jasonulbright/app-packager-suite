@@ -293,6 +293,16 @@ function Resolve-ConfigurationManagerModulePath {
     return $null
 }
 
+function Test-SuiteCMDriveRoot {
+    # True when the root of a site drive names the provider: the same text, or the same host with one side in the short
+    # form and the other in the full form. Two full names of one host label in different domains are two hosts.
+    param([AllowEmptyString()][string]$Root, [AllowEmptyString()][string]$Provider)
+    $have = $Root.Trim().TrimEnd('\')
+    $want = $Provider.Trim().TrimEnd('\')
+    if ($have -eq $want) { return $true }
+    return ($have.Contains('.') -ne $want.Contains('.') -and ($have -split '\.')[0] -eq ($want -split '\.')[0])
+}
+
 function Connect-CMSite {
     <#
     .SYNOPSIS
@@ -305,8 +315,12 @@ function Connect-CMSite {
         tool modules resolving the CMSite location (current location is
         runspace-shared; drive visibility is session-state-scoped). An
         existing drive that fails Set-Location (provider restart) is torn
-        down and rebuilt from the provider. Saves the original location for
+        down and rebuilt from the provider. A drive of the provider in its
+        short or full name form stays. Saves the original location for
         Disconnect-CMSite. Returns $true on success, $false on failure.
+
+        An error that the module writes while it loads does not fail the
+        call when the ConfigMgr cmdlets are there after the import.
 
     .PARAMETER SMSProvider
         SMS Provider computer. Optional: falls back to the SUITE_CM_PROVIDER
@@ -334,18 +348,29 @@ function Connect-CMSite {
             return $false
         }
 
+        $importErrors = @()
         try {
+            # The module makes a site drive for each entry of the console's recent list while it loads. Two entries of
+            # one site (full and short server name) give "A drive with the name '<code>' already exists", and that
+            # error must not stop the import. The cmdlets decide.
             # -Global: this import runs in SuiteCommon's session state; without
             # it the CM cmdlets are visible only inside SuiteCommon, and every
             # consumer tool module's own Get-CM* calls fail with "term not
             # recognized" - the same visibility rule that forces -Scope Global
             # on the PSDrive below.
-            Import-Module $resolved -Force -DisableNameChecking -Global -ErrorAction Stop
-            Write-Log "Imported ConfigurationManager module from $resolved"
+            Import-Module $resolved -Force -DisableNameChecking -Global -ErrorAction SilentlyContinue -ErrorVariable importErrors
         }
         catch {
             Write-Log "Failed to import ConfigurationManager module: $_" -Level ERROR
             return $false
+        }
+        if (-not (Get-Command -Name Get-CMSite -ErrorAction SilentlyContinue)) {
+            Write-Log ("Failed to import ConfigurationManager module from {0}: {1}" -f $resolved, (@($importErrors) -join '; ')) -Level ERROR
+            return $false
+        }
+        Write-Log "Imported ConfigurationManager module from $resolved"
+        if (@($importErrors).Count -gt 0) {
+            Write-Log ("The ConfigurationManager module reported while it loaded: {0}" -f (@($importErrors) -join '; ')) -Level WARN
         }
     }
 
@@ -361,7 +386,7 @@ function Connect-CMSite {
     # surfaces as the Get-CM* autoload failure.
     $siteDrive = Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction SilentlyContinue
 
-    if ($siteDrive -and -not [string]::IsNullOrWhiteSpace($provider) -and ([string]$siteDrive.Root -ne $provider)) {
+    if ($siteDrive -and -not [string]::IsNullOrWhiteSpace($provider) -and -not (Test-SuiteCMDriveRoot -Root ([string]$siteDrive.Root) -Provider $provider)) {
         # Same site code bound to a different SMS Provider (the provider was
         # changed in a tool's options): rebind to the requested one. Stepping
         # off the drive first is mandatory - the drive you are located in
@@ -3014,10 +3039,14 @@ function Get-SuiteUiWorkScript {
         try {
             # A Cancel that came before the worker started needs no connection to the site.
             if ($State['Cancel']) { throw (New-Object System.OperationCanceledException('Cancelled before the connection.')) }
-            # A blank provider is allowed: Connect-CMSite resolves it (SUITE_CM_PROVIDER or the drive). Providers are compared only when one is given.
+            # A blank provider is allowed: Connect-CMSite resolves it (SUITE_CM_PROVIDER or the drive).
             if ($SiteCode) {
                 $info = Get-CMConnectionInfo
-                if ($info -and ($info.SiteCode -ne $SiteCode -or ($SMSProvider -and $info.SMSProvider -ne $SMSProvider))) { Disconnect-CMSite }
+                # An open connection is reused only for the provider that Connect-CMSite takes now: the value of the call,
+                # else SUITE_CM_PROVIDER. With neither, any provider of the site stays.
+                $wanted = [string]$SMSProvider
+                if ([string]::IsNullOrWhiteSpace($wanted)) { $wanted = ([string]$env:SUITE_CM_PROVIDER).Trim() }
+                if ($info -and ($info.SiteCode -ne $SiteCode -or ($wanted -and $info.SMSProvider -ne $wanted))) { Disconnect-CMSite }
                 # A worker of an earlier call can have left the site drive: a cached connection is reused only on that drive.
                 $here = Get-Location
                 $onSiteDrive = [bool]($here -and $here.Drive -and $here.Drive.Name -eq $SiteCode)
@@ -3144,7 +3173,8 @@ function Invoke-SuiteUiWork {
 
     .OUTPUTS
         Result, Error (text or $null), ErrorRecord, CancelRequested, Abandoned (work that was dropped), NoSiteChange
-        (the dropped work had not reached the site: read-only work, or a Cancel while the connection was made),
+        (the dropped work made no site change: read-only work, or a Cancel while the connection was made; it can
+        have contacted the site),
         ConnectFailed, StreamErrorCount, State.
 
         An error that the work writes without throwing (Write-Error, or a cmdlet under -ErrorAction Continue) does not stop
