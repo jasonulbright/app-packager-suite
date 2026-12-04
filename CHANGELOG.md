@@ -1,5 +1,15 @@
 # Changelog
 
+## [2026.12.04.0128] - 2026-12-04
+
+## 1 component refreshed: Intune publishing with WSUS and duplicate console sites
+
+### Installer
+
+- Carry app-packager 2026.12.04.0177: publish to Intune when the target also names WSUS.
+- Connect to ConfigMgr when the console saved one site twice.
+- Show the newest ConfigMgr version and sort version columns by number.
+
 ## [2026.12.04.0127] - 2026-12-04
 
 ## 1 component refreshed: government clouds for Intune and one Tableau share folder
