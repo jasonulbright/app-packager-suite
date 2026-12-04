@@ -293,14 +293,25 @@ function Resolve-ConfigurationManagerModulePath {
     return $null
 }
 
+function Resolve-SuiteHostName {
+    # The full DNS name of a computer name, or $null when the lookup fails.
+    param([Parameter(Mandatory)][string]$Name)
+    try { return [string][System.Net.Dns]::GetHostEntry($Name).HostName }
+    catch { return $null }
+}
+
 function Test-SuiteCMDriveRoot {
-    # True when the root of a site drive names the provider: the same text, or the same host with one side in the short
-    # form and the other in the full form. Two full names of one host label in different domains are two hosts.
+    # True when the root of a site drive names the provider: the same text, or one side in the short form that DNS
+    # resolves to the full name on the other side. The same first label does not prove the same host: the DNS suffix
+    # of this computer can complete the short name with another domain. A failed lookup is not a match.
     param([AllowEmptyString()][string]$Root, [AllowEmptyString()][string]$Provider)
     $have = $Root.Trim().TrimEnd('\')
     $want = $Provider.Trim().TrimEnd('\')
     if ($have -eq $want) { return $true }
-    return ($have.Contains('.') -ne $want.Contains('.') -and ($have -split '\.')[0] -eq ($want -split '\.')[0])
+    if ($have.Contains('.') -eq $want.Contains('.') -or ($have -split '\.')[0] -ne ($want -split '\.')[0]) { return $false }
+    if ($have.Contains('.')) { $full = $have; $short = $want } else { $full = $want; $short = $have }
+    $resolved = Resolve-SuiteHostName -Name $short
+    return [bool]($resolved -and $resolved.TrimEnd('.') -eq $full.TrimEnd('.'))
 }
 
 function Connect-CMSite {
@@ -315,9 +326,12 @@ function Connect-CMSite {
         tool modules resolving the CMSite location (current location is
         runspace-shared; drive visibility is session-state-scoped). An
         existing drive that fails Set-Location (provider restart) is torn
-        down and rebuilt from the provider. A drive of the provider in its
-        short or full name form stays. Saves the original location for
-        Disconnect-CMSite. Returns $true on success, $false on failure.
+        down and rebuilt from the provider. A drive that names the provider
+        in the other name form (short or full) stays only when DNS resolves
+        the short name to the full name; otherwise the drive is created again
+        with the requested provider. The connect log line names the server of
+        the drive. Saves the original location for Disconnect-CMSite.
+        Returns $true on success, $false on failure.
 
         An error that the module writes while it loads does not fail the
         call when the ConfigMgr cmdlets are there after the import.
@@ -370,7 +384,11 @@ function Connect-CMSite {
         }
         Write-Log "Imported ConfigurationManager module from $resolved"
         if (@($importErrors).Count -gt 0) {
-            Write-Log ("The ConfigurationManager module reported while it loaded: {0}" -f (@($importErrors) -join '; ')) -Level WARN
+            # A second saved connection of the site code leaves the drive of the first one: name its server.
+            $note = ''
+            $loaded = Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction SilentlyContinue
+            if ($loaded -and [string]$loaded.Root) { $note = " The drive ${SiteCode}: points at '$($loaded.Root)'." }
+            Write-Log ("The ConfigurationManager module reported while it loaded: {0}{1}" -f (@($importErrors) -join '; '), $note) -Level WARN
         }
     }
 
@@ -436,10 +454,14 @@ function Connect-CMSite {
         }
     }
 
+    # With no provider configured, the drive decides the server. The connect line names it.
+    $drive = Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction SilentlyContinue
+    $server = if ($drive -and [string]$drive.Root) { [string]$drive.Root } else { $provider }
+
     if (-not $SkipSiteVerification) {
         try {
             $site = Get-CMSite -SiteCode $SiteCode -ErrorAction Stop
-            Write-Log "Connected to site $SiteCode ($($site.SiteName))"
+            Write-Log "Connected to site $SiteCode ($($site.SiteName)) on $server"
         }
         catch {
             Write-Log "Failed to connect to site $SiteCode : $_" -Level ERROR
@@ -447,13 +469,10 @@ function Connect-CMSite {
         }
     }
     else {
-        Write-Log "Connected to ConfigMgr site: $SiteCode"
+        Write-Log "Connected to ConfigMgr site: $SiteCode on $server"
     }
 
-    if ([string]::IsNullOrWhiteSpace($provider)) {
-        $drive = Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction SilentlyContinue
-        if ($drive) { $provider = [string]$drive.Root }
-    }
+    if ([string]::IsNullOrWhiteSpace($provider) -and $drive) { $provider = [string]$drive.Root }
 
     # Verbose-only sanity check: a drive named for the wrong site code
     # connects fine but every subsequent CM cmdlet dies with "Key cannot

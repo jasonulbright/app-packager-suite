@@ -1,5 +1,16 @@
 # Changelog
 
+## [2026.12.04.0129] - 2026-12-04
+
+## 4 connection fixes in the shared library
+
+### Fixed
+
+- Connect when the ConfigMgr console saved one site twice.
+- Keep a site drive in another name form only when DNS confirms the server.
+- Name the site server in the connection log line.
+- Reconnect when the environment variable for the SMS Provider changed.
+
 ## [2026.12.04.0128] - 2026-12-04
 
 ## 1 component refreshed: Intune publishing with WSUS and duplicate console sites
