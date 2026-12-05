@@ -14,7 +14,7 @@
 - Reconnect when the site drive names another server than the provider.
 - Write the shared site file from one process at a time.
 - Report a save that could not update the shared site file.
-- Copy old site data again at the next start while a conflict is open.
+- Retry old site data after a conflict, and keep files already copied.
 - Copy Pivots sessions that name no site only into their own site.
 
 ## [2026.12.04.0128] - 2026-12-04

@@ -245,6 +245,44 @@ Context 'Resolve-SuiteToolSite' {
         Test-Path (Join-Path $r.ToolFolder 'migrated.json') | Should -BeTrue
     }
 
+    It 'copies no file a second time while a conflict stays open, after the user removed and changed copies' {
+        $t = New-OldHygiene -Suite $script:Suite
+        Set-Active -DataRoot $script:Data -Folder 'AB1'
+        Write-Seed $script:Data 'sites\AB1\tools\site-hygiene\suppressions.json' '{"suppressed":["OTHER"]}'
+        # This one is in place before the first start and is the last candidate: only the end of the run records it.
+        Write-Seed $script:Data 'sites\AB1\tools\site-hygiene\reports\hygiene-1.html' '<html>r</html>'
+        $r = Resolve-SuiteToolSite -Tool 'site-hygiene' -ToolRoot $t -DataRoot $script:Data -LocalRoot $script:Local
+        $r.Migration | Should -Be 'MigratedWithConflicts'
+        $scan = Join-Path $r.ToolFolder 'lastscan.json'
+        $history = Join-Path $r.ToolFolder 'history\metrics-history.csv'
+        $report = Join-Path $r.ToolFolder 'reports\hygiene-1.html'
+        $prefs = Join-Path $r.ToolFolder 'prefs.json'
+        Remove-Item -LiteralPath $scan, $report -Force
+        [IO.File]::WriteAllText($history, "date,count`n2026-11-30,9`n")
+        [IO.File]::WriteAllText($prefs, '{"SiteCode":"AB1","SMSProvider":"cm09.example.com"}')
+        $kept = Get-TreeHash $r.ToolFolder
+        foreach ($start in 1, 2) {
+            $again = Resolve-SuiteToolSite -Tool 'site-hygiene' -ToolRoot $t -DataRoot $script:Data -LocalRoot $script:Local
+            $again.Migration | Should -Be 'NothingChangedWithConflicts'
+            Test-Path -LiteralPath $scan | Should -BeFalse
+            Test-Path -LiteralPath $report | Should -BeFalse
+            Assert-NoChange -Before $kept -After (Get-TreeHash $r.ToolFolder)
+        }
+        $run = Invoke-SuiteSiteMigration -SuiteRoot $script:Suite -DataRoot $script:Data -LocalRoot $script:Local -SiteCode 'AB1' -Tool 'site-hygiene'
+        @($run.Items | Where-Object { $_.Status -eq 'Conflict' }).Count | Should -Be 1
+        @($run.Items | Where-Object { $_.Status -eq 'SourceChanged' -and $_.Detail -eq 'copied earlier; kept as it is now' } | ForEach-Object Destination | Sort-Object) |
+            Should -Be @(@($history, $scan, $prefs, $report) | Sort-Object)
+        # The conflict is solved: the next start copies that file only, and then it is done.
+        Remove-Item -LiteralPath (Join-Path $r.ToolFolder 'suppressions.json') -Force
+        $last = Resolve-SuiteToolSite -Tool 'site-hygiene' -ToolRoot $t -DataRoot $script:Data -LocalRoot $script:Local
+        $last.Migration | Should -Be 'Migrated'
+        Test-Path -LiteralPath $scan | Should -BeFalse
+        Test-Path -LiteralPath $report | Should -BeFalse
+        (Get-Content -LiteralPath $history -Raw) | Should -Match '2026-11-30,9'
+        (Get-Content -LiteralPath $prefs -Raw) | Should -Match 'cm09'
+        Test-Path -LiteralPath (Join-Path $r.ToolFolder 'migrated.json') | Should -BeTrue
+    }
+
     It 'does not write site.json while another thread holds it' {
         $path = Join-Path $script:Data 'sites\AB1\site.json'
         $ready = New-Object System.Threading.ManualResetEventSlim $false
