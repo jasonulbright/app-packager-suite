@@ -70,12 +70,15 @@ BeforeAll {
         $env:RV_CONNECT_MS = [string]$ConnectMs
         $env:RV_CONNECTED = [string]$Connected
         $env:RV_INFO_PROVIDER = $InfoProvider
+        $env:RV_DRIVE_PROVIDER = $null
         $script:RvRelease = New-Object System.Threading.ManualResetEventSlim (-not $Hold)
         $rs.SessionStateProxy.SetVariable('RvRelease', $script:RvRelease)
         $stubs = [powershell]::Create()
         $stubs.Runspace = $rs
         [void]$stubs.AddScript({
                 function global:Get-CMConnectionInfo { [pscustomobject]@{ SiteCode = 'ABC'; SMSProvider = $env:RV_INFO_PROVIDER } }
+                # The drive of the site in these tests is a folder; RV_DRIVE_PROVIDER names the server that it serves.
+                function global:Test-SuiteCMDriveProvider { param($Drive, $Provider) -not $env:RV_DRIVE_PROVIDER -or $Provider -eq $env:RV_DRIVE_PROVIDER }
                 function global:Test-CMConnection { $env:RV_CONNECTED -eq 'True' }
                 function global:Disconnect-CMSite { $env:RV_DISCONNECT_CALLS = [string]([int]$env:RV_DISCONNECT_CALLS + 1); $env:RV_CONNECTED = 'False' }
                 function global:Connect-CMSite {
@@ -334,6 +337,7 @@ Describe 'The site connection of the worker script' {
     }
 
     It 'connects when the provider is blank, and does not disconnect a connection for a blank provider' {
+        $saved = $env:SUITE_CM_PROVIDER
         $env:SUITE_CM_PROVIDER = $null
         $rs = New-StubRunspace
         try {
@@ -343,7 +347,7 @@ Describe 'The site connection of the worker script' {
             [int]$env:RV_CONNECT_CALLS | Should -Be 1
             [int]$env:RV_DISCONNECT_CALLS | Should -Be 0
         }
-        finally { $rs.Close(); $rs.Dispose() }
+        finally { $env:SUITE_CM_PROVIDER = $saved; $rs.Close(); $rs.Dispose() }
     }
 
     It 'reuses the connection for the call provider <Call> and SUITE_CM_PROVIDER <Variable>: <Reused>' -ForEach @(
@@ -371,6 +375,29 @@ Describe 'The site connection of the worker script' {
             [int]$env:RV_CONNECT_CALLS | Should -Be $expected
         }
         finally { $env:SUITE_CM_PROVIDER = $saved; $rs.Close(); $rs.Dispose() }
+    }
+
+    It 'connects again when the drive serves another server than the provider <Provider>: <Calls>' -ForEach @(
+        @{ Provider = 'prov'; Serves = 'prov'; Calls = 0 }
+        @{ Provider = 'prov'; Serves = 'other'; Calls = 1 }
+        @{ Provider = ''; Serves = 'other'; Calls = 0 }
+    ) {
+        $saved = $env:SUITE_CM_PROVIDER
+        $env:SUITE_CM_PROVIDER = $null
+        $rs = New-StubRunspace
+        try {
+            $env:RV_DRIVE_PROVIDER = $Serves
+            $drive = [powershell]::Create()
+            $drive.Runspace = $rs
+            [void]$drive.AddScript({ param($Root) [void](New-PSDrive -Name ABC -PSProvider FileSystem -Root $Root -Scope Global); Set-Location -LiteralPath 'ABC:\' }).AddArgument([string]$TestDrive)
+            [void]$drive.Invoke()
+            $drive.Dispose()
+            $h = Start-SuiteBgWork -Runspace $rs -ScriptBlock $script:worker -ArgumentList 'ABC', $Provider, $script:work.ToString(), @() -NoTimer
+            Wait-Handle $h
+            $h.State['Result'] | Should -Be 'ran'
+            [int]$env:RV_CONNECT_CALLS | Should -Be $Calls
+        }
+        finally { $env:SUITE_CM_PROVIDER = $saved; $env:RV_DRIVE_PROVIDER = $null; $rs.Close(); $rs.Dispose() }
     }
 
     It 'disconnects a connection of another provider when a provider is given' {

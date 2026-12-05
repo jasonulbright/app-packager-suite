@@ -318,6 +318,17 @@ Describe 'Invoke-SuiteSiteMigration' {
         Test-Path (Join-Path $script:P.Data 'sites\AB1\tools\pivots-and-scripts\sessions\s1.json') | Should -BeTrue
     }
 
+    It 'gives a Pivots session with no site field to the site of the Pivots preferences' {
+        Write-Seed $script:P.Local 'SignalRidgeLabs\PivotsAndScripts\preferences.json' '{"SiteCode":"CD2","SMSProvider":"cm02.example.com"}'
+        Write-Seed $script:P.Local 'SignalRidgeLabs\PivotsAndScripts\Sessions\s3.json' '{"ID":"s3"}'
+        Write-Seed $script:P.Local 'SignalRidgeLabs\PivotsAndScripts\Sessions\s4.json' '{"ID":"s4","SiteCode":"AB1"}'
+        $r = Invoke-Mig $script:P
+        $s3 = @($r.Items | Where-Object { $_.Source -like '*s3.json' })
+        $s3.Status | Should -Be 'Blocked'
+        Test-Path (Join-Path $script:P.Data 'sites\AB1\tools\pivots-and-scripts\sessions\s3.json') | Should -BeFalse
+        Test-Path (Join-Path $script:P.Data 'sites\AB1\tools\pivots-and-scripts\sessions\s4.json') | Should -BeTrue
+    }
+
     It 'keeps the state of a packager whose name looks like a secret name' {
         Write-Seed $script:P.Local 'AppPackager\app-history.json' '{"package-1password":{"LastCmVersion":"8.1"},"package-secretserver":{"LastCmVersion":"2.0"}}'
         [void](Invoke-Mig $script:P)

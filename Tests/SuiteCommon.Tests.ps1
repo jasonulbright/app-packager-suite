@@ -19,10 +19,14 @@ BeforeAll {
     # global scope; a global stub makes the command mockable without a CM
     # console in the test session.
     function global:Get-CMSite { param([string]$SiteCode) throw 'stub Get-CMSite reached without a mock' }
+    function global:Invoke-CMWmiQuery { [CmdletBinding(SupportsShouldProcess)] param($Query) if ($PSCmdlet.ShouldProcess($Query)) { throw 'stub Invoke-CMWmiQuery reached without a mock' } }
+    # The tests set and remove this variable of the process. The value that it had comes back at the end.
+    $script:SavedProvider = $env:SUITE_CM_PROVIDER
 }
 
 AfterAll {
-    Remove-Item -LiteralPath 'function:\Get-CMSite' -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath 'function:\Get-CMSite', 'function:\Invoke-CMWmiQuery' -ErrorAction SilentlyContinue
+    $env:SUITE_CM_PROVIDER = $script:SavedProvider
 }
 
 # ============================================================================
@@ -418,7 +422,7 @@ Describe 'Connect-CMSite' {
             $script:__root = $Root
             Mock Resolve-SuiteHostName { 'cm01.contoso.com' }
             Mock Get-Module { [pscustomobject]@{ Name = 'ConfigurationManager' } } -ParameterFilter { $Name -eq 'ConfigurationManager' }
-            Mock Get-PSDrive { [pscustomobject]@{ Name = 'MCM'; Root = $script:__root } } -ParameterFilter { $PSProvider -eq 'CMSite' }
+            Mock Get-PSDrive { [pscustomobject]@{ Name = 'MCM'; Root = $script:__root; Connection = [pscustomobject]@{ NamedValueDictionary = @{ ProviderMachineName = 'CM01.contoso.com' } } } } -ParameterFilter { $PSProvider -eq 'CMSite' }
             Mock Remove-PSDrive { }
             Mock New-PSDrive { }
             Mock Set-Location { }
@@ -431,6 +435,73 @@ Describe 'Connect-CMSite' {
             Should -Invoke Resolve-SuiteHostName -Times $Lookups -Exactly
             (Get-CMConnectionInfo).SMSProvider | Should -Be $Provider
             Disconnect-CMSite
+        }
+    }
+
+    It 'replaces the drive <Root> for <Provider> when its connection is to <Connected>' -ForEach @(
+        @{ Root = 'cm01'; Provider = 'cm01.contoso.com'; Connected = 'cm01.fabrikam.com' }
+        @{ Root = 'cm01.contoso.com'; Provider = 'cm01'; Connected = '' }
+    ) {
+        InModuleScope SuiteCommon -Parameters @{ Root = $Root; Provider = $Provider; Connected = $Connected } {
+            param($Root, $Provider, $Connected)
+            $script:__root = $Root
+            $script:__connected = $Connected
+            Mock Resolve-SuiteHostName { 'cm01.contoso.com' }
+            Mock Get-Module { [pscustomobject]@{ Name = 'ConfigurationManager' } } -ParameterFilter { $Name -eq 'ConfigurationManager' }
+            Mock Get-PSDrive {
+                if ($script:__connected) { [pscustomobject]@{ Name = 'MCM'; Root = $script:__root; Connection = [pscustomobject]@{ NamedValueDictionary = @{ ProviderMachineName = $script:__connected } } } }
+                else { [pscustomobject]@{ Name = 'MCM'; Root = $script:__root } }
+            } -ParameterFilter { $PSProvider -eq 'CMSite' }
+            Mock Remove-PSDrive { }
+            Mock New-PSDrive { }
+            Mock Set-Location { }
+            Mock Write-Log { }
+
+            Connect-CMSite -SiteCode 'MCM' -SMSProvider $Provider -SkipSiteVerification | Should -BeTrue
+
+            Should -Invoke Remove-PSDrive -Times 1 -Exactly
+            Should -Invoke New-PSDrive -Times 1 -Exactly -ParameterFilter { $Root -eq $Provider }
+            Disconnect-CMSite
+        }
+    }
+
+    It 'connects: <Result> when the connection is to site <Site>' -ForEach @(
+        @{ Site = 'MCM'; Result = $true }
+        @{ Site = 'CAS'; Result = $false }
+    ) {
+        InModuleScope SuiteCommon -Parameters @{ Site = $Site; Result = $Result } {
+            param($Site, $Result)
+            $script:__site = $Site
+            Mock Get-Module { [pscustomobject]@{ Name = 'ConfigurationManager' } } -ParameterFilter { $Name -eq 'ConfigurationManager' }
+            Mock Get-PSDrive { $null } -ParameterFilter { $PSProvider -eq 'CMSite' }
+            Mock New-PSDrive { }
+            Mock Set-Location { }
+            Mock Get-CMSite { [pscustomobject]@{ SiteName = 'Lab Site' } }
+            Mock Invoke-CMWmiQuery { [pscustomobject]@{ ThisSiteCode = $script:__site } }
+            Mock Write-Log { }
+
+            Connect-CMSite -SiteCode 'MCM' -SMSProvider 'cm01.contoso.com' | Should -Be $Result
+
+            if (-not $Result) { Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Level -eq 'ERROR' -and $Message -like '*MCM*site CAS*' } }
+            Disconnect-CMSite
+        }
+    }
+
+    It 'refuses the site code <Code> before it looks for a drive' -ForEach @(
+        @{ Code = 'MC*' }
+        @{ Code = 'M?M' }
+        @{ Code = 'MCM1' }
+    ) {
+        InModuleScope SuiteCommon -Parameters @{ Code = $Code } {
+            param($Code)
+            Mock Get-PSDrive { }
+            Mock Remove-PSDrive { }
+            Mock Write-Log { }
+
+            Connect-CMSite -SiteCode $Code -SMSProvider 'cm01.contoso.com' | Should -BeFalse
+
+            Should -Invoke Get-PSDrive -Times 0 -Exactly
+            Should -Invoke Remove-PSDrive -Times 0 -Exactly
         }
     }
 
