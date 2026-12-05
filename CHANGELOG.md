@@ -1,6 +1,6 @@
 # Changelog
 
-## [2026.12.04.0129] - 2026-12-04
+## [2026.12.05.0129] - 2026-12-05
 
 ## 4 connection fixes in the shared library
 
