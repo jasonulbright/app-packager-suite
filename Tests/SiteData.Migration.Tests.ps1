@@ -255,6 +255,91 @@ Describe 'Invoke-SuiteSiteMigration' {
         @($again.Items | Where-Object { $_.Destination -eq $dest -and $_.Status -eq 'SourceChanged' }).Count | Should -Be 1
     }
 
+    Context 'a full run after the run of the launcher alone, with no PowerShell app preferences' {
+        BeforeEach {
+            Remove-Item -LiteralPath (Join-Path $script:P.Suite 'app-packager\AppPackager.preferences.json')
+            $script:Settings = Join-Path $script:P.Data 'sites\AB1\settings.json'
+            $script:Journal = Join-Path $script:P.Data 'sites\AB1\migration.json'
+            $script:Narrow = @{ SuiteRoot = $script:P.Suite; DataRoot = $script:P.Data; LocalRoot = $script:P.Local; NowUtc = $script:Fixed; Tool = 'app-packager-suite' }
+            [void](Invoke-SuiteSiteMigration @script:Narrow)
+            function script:Get-SiteJson { Get-Content -LiteralPath $script:Settings -Raw | ConvertFrom-Json }
+            function script:Set-SiteJson { param($Object) [IO.File]::WriteAllText($script:Settings, ($Object | ConvertTo-Json -Depth 6)) }
+            function script:Get-SettingsItem { param($Report) @($Report.Items | Where-Object { $_.Destination -eq $script:Settings })[0] }
+            function script:Remove-JournalKey {
+                $m = Get-Content -LiteralPath $script:Journal -Raw | ConvertFrom-Json
+                foreach ($i in $m.items) { $i.PSObject.Properties.Remove('keys') }
+                [IO.File]::WriteAllText($script:Journal, ($m | ConvertTo-Json -Depth 6))
+            }
+        }
+
+        It 'records the keys of the launcher alone' {
+            (Get-SiteJson).PSObject.Properties.Name | Should -Not -Contain 'VersionMonitor'
+            $entry = @((Get-Content -LiteralPath $script:Journal -Raw | ConvertFrom-Json).items | Where-Object { $_.destination -eq $script:Settings })[0]
+            @($entry.keys) | Should -Be @('SiteCode', 'SMSProvider')
+        }
+
+        It 'adds the Version Monitor keys, and keeps a launcher key that the user removed or changed (<Record>)' -ForEach @(
+            @{ Record = 'record with keys'; Strip = $false }
+            @{ Record = 'record of an earlier release, without keys'; Strip = $true }
+        ) {
+            if ($Strip) { Remove-JournalKey }
+            Set-SiteJson ([pscustomobject]@{ SiteCode = 'AB1' })
+            $full = Invoke-Mig $script:P
+            (Get-SettingsItem $full).Status | Should -Be 'Copied'
+            (Get-SettingsItem $full).Detail | Should -Be 'adds keys: VersionMonitor'
+            (Get-SiteJson).VersionMonitor.ServerFQDN | Should -Be 'cm01.example.com'
+            (Get-SiteJson).PSObject.Properties.Name | Should -Not -Contain 'SMSProvider'
+            $tree = Get-TreeText $script:P.Data
+            (Get-SettingsItem (Invoke-Mig $script:P)).Status | Should -Be 'SourceChanged'
+            Get-TreeText $script:P.Data | Should -Be $tree
+        }
+
+        It 'keeps a migrated Version Monitor value that the user removed, also after a later run of the launcher' {
+            [void](Invoke-Mig $script:P)
+            [void](Invoke-SuiteSiteMigration @script:Narrow)
+            Set-SiteJson ([pscustomobject]@{ SiteCode = 'AB1'; SMSProvider = 'cm09.example.com' })
+            $text = [IO.File]::ReadAllText($script:Settings)
+            (Get-SettingsItem (Invoke-Mig $script:P)).Status | Should -Be 'SourceChanged'
+            [IO.File]::ReadAllText($script:Settings) | Should -BeExactly $text
+        }
+
+        It 'writes only the Version Monitor keys when the user removed the copied settings file' {
+            Remove-Item -LiteralPath $script:Settings
+            (Get-SettingsItem (Invoke-Mig $script:P)).Status | Should -Be 'Copied'
+            @((Get-SiteJson).PSObject.Properties.Name) | Should -Be @('VersionMonitor')
+        }
+
+        It 'reports another Version Monitor value in the site file as a conflict and writes nothing' {
+            Set-SiteJson ([pscustomobject]@{ SiteCode = 'AB1'; SMSProvider = 'cm01.example.com'; VersionMonitor = @{ ServerFQDN = 'cm09.example.com' } })
+            $text = [IO.File]::ReadAllText($script:Settings)
+            $item = Get-SettingsItem (Invoke-Mig $script:P)
+            $item.Status | Should -Be 'Conflict'
+            $item.Detail | Should -Match 'VersionMonitor'
+            [IO.File]::ReadAllText($script:Settings) | Should -BeExactly $text
+        }
+
+        It 'adds the preference keys of the PowerShell app, and keeps a launcher key that the user removed' {
+            Set-SiteJson ([pscustomobject]@{ SiteCode = 'AB1' })
+            Write-Seed $script:P.Suite 'app-packager\AppPackager.preferences.json' '{"SiteCode":"AB1","FileShareRoot":"\\\\files.example.com\\content$"}'
+            (Get-SettingsItem (Invoke-Mig $script:P)).Status | Should -Be 'Copied'
+            (Get-SiteJson).FileShareRoot | Should -Be '\\files.example.com\content$'
+            (Get-SiteJson).VersionMonitor.ServerFQDN | Should -Be 'cm01.example.com'
+            (Get-SiteJson).PSObject.Properties.Name | Should -Not -Contain 'SMSProvider'
+        }
+    }
+
+    It 'copies Version Monitor keys that appear after the first full run' {
+        $monitor = Join-Path $script:P.Suite 'app-packager\VersionMonitor\monitor-config.json'
+        $text = [IO.File]::ReadAllText($monitor)
+        Remove-Item -LiteralPath $monitor
+        [void](Invoke-Mig $script:P)
+        $dest = Join-Path $script:P.Data 'sites\AB1\settings.json'
+        (Get-Content -LiteralPath $dest -Raw) | Should -Not -Match 'VersionMonitor'
+        [IO.File]::WriteAllText($monitor, $text)
+        @((Invoke-Mig $script:P).Items | Where-Object { $_.Destination -eq $dest })[0].Status | Should -Be 'Copied'
+        (Get-Content -LiteralPath $dest -Raw | ConvertFrom-Json).VersionMonitor.ServerFQDN | Should -Be 'cm01.example.com'
+    }
+
     It 'reports a source that changed after the copy and does not overwrite the copy' {
         [void](Invoke-Mig $script:P)
         $dest = Join-Path $script:P.Data 'sites\AB1\tools\site-hygiene\lastscan.json'
