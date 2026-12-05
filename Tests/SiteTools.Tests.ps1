@@ -231,6 +231,47 @@ Context 'Resolve-SuiteToolSite' {
         @(Get-ChildItem (Join-Path $script:Data 'sites\AB1') -Recurse -File -Filter '*.tmp').Count | Should -Be 0
     }
 
+    It 'writes no tool marker while a conflict is open, and copies after the conflict is gone' {
+        $t = New-OldHygiene -Suite $script:Suite
+        Set-Active -DataRoot $script:Data -Folder 'AB1'
+        Write-Seed $script:Data 'sites\AB1\tools\site-hygiene\suppressions.json' '{"suppressed":["OTHER"]}'
+        $r = Resolve-SuiteToolSite -Tool 'site-hygiene' -ToolRoot $t -DataRoot $script:Data -LocalRoot $script:Local
+        $r.Migration | Should -Be 'MigratedWithConflicts'
+        Test-Path (Join-Path $r.ToolFolder 'migrated.json') | Should -BeFalse
+        Remove-Item -LiteralPath (Join-Path $r.ToolFolder 'suppressions.json') -Force
+        $again = Resolve-SuiteToolSite -Tool 'site-hygiene' -ToolRoot $t -DataRoot $script:Data -LocalRoot $script:Local
+        $again.Migration | Should -Be 'Migrated'
+        (Get-Content (Join-Path $r.ToolFolder 'suppressions.json') -Raw) | Should -Not -Match 'OTHER'
+        Test-Path (Join-Path $r.ToolFolder 'migrated.json') | Should -BeTrue
+    }
+
+    It 'does not write site.json while another thread holds it' {
+        $path = Join-Path $script:Data 'sites\AB1\site.json'
+        $ready = New-Object System.Threading.ManualResetEventSlim $false
+        $release = New-Object System.Threading.ManualResetEventSlim $false
+        $other = [powershell]::Create()
+        try {
+            [void]$other.AddScript({
+                    param($Manifest, $Path, $Ready, $Release)
+                    Import-Module $Manifest -DisableNameChecking -WarningAction SilentlyContinue
+                    & (Get-Module SuiteCommon) {
+                        param($Path, $Ready, $Release)
+                        $lock = Enter-SuiteFileLock -Path $Path
+                        try { $Ready.Set(); [void]$Release.Wait(60000) }
+                        finally { Exit-SuiteFileLock -Lock $lock }
+                    } $Path $Ready $Release
+                }).AddArgument((Join-Path $script:RepoRoot 'SuiteCommon\SuiteCommon.psd1')).AddArgument($path).AddArgument($ready).AddArgument($release)
+            $run = $other.BeginInvoke()
+            $ready.Wait(30000) | Should -BeTrue
+            Set-SuiteSiteIdentity -SiteCode 'AB1' -Provider 'cm01.example.com' -DataRoot $script:Data | Should -BeNullOrEmpty
+            Test-Path -LiteralPath $path | Should -BeFalse
+            $release.Set()
+            [void]$other.EndInvoke($run)
+            Set-SuiteSiteIdentity -SiteCode 'AB1' -Provider 'cm01.example.com' -DataRoot $script:Data | Should -Be 'AB1'
+        }
+        finally { $release.Set(); $other.Dispose() }
+    }
+
     It 'does not copy old data of another site into the active site folder' {
         $t = New-OldHygiene -Suite $script:Suite -SiteCode 'AB1'
         Set-Active -DataRoot $script:Data -Folder 'CD2'
@@ -342,6 +383,23 @@ Context 'Tool prefs split' {
         $old.SQLServer | Should -Be 'sql01.example.com' -Because 'the old file keeps its old site values for one release'
         $old.SiteCode | Should -Be 'AB1'
         # The provider moved to the front of the list in site.json.
+        (Get-SuiteSiteList -DataRoot $script:Data)[0].Providers[0] | Should -Be 'cm09.example.com'
+    }
+
+    It 'reports a failed update of site.json, and the next save does it' {
+        $t = New-OldHygiene -Suite $script:Suite
+        Set-Active -DataRoot $script:Data -Folder 'AB1'
+        $legacy = Join-Path $t 'SiteHygiene.prefs.json'
+        $site = Resolve-SuiteToolSite -Tool 'site-hygiene' -ToolRoot $t -LegacyPrefsPath $legacy -DataRoot $script:Data -LocalRoot $script:Local
+        $siteJson = Join-Path $script:Data 'sites\AB1\site.json'
+        $good = Get-Content -LiteralPath $siteJson -Raw
+        Set-Content -LiteralPath $siteJson -Value 'not json'
+        $p = Read-SuiteToolPrefs -Path $legacy -Defaults (& $script:Defaults) -Site $site -SiteKeys $script:Keys
+        $p['SMSProvider'] = 'cm09.example.com'
+        (Save-SuiteToolPrefs -Path $legacy -Settings $p -Site $site -SiteKeys $script:Keys) | Should -BeFalse
+        (Get-Content (Join-Path $site.ToolFolder 'prefs.json') -Raw | ConvertFrom-Json).SMSProvider | Should -Be 'cm09.example.com'
+        [IO.File]::WriteAllText($siteJson, $good, (New-Object Text.UTF8Encoding($false)))
+        (Save-SuiteToolPrefs -Path $legacy -Settings $p -Site $site -SiteKeys $script:Keys) | Should -BeTrue
         (Get-SuiteSiteList -DataRoot $script:Data)[0].Providers[0] | Should -Be 'cm09.example.com'
     }
 
