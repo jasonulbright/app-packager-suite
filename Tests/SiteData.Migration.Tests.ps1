@@ -241,6 +241,20 @@ Describe 'Invoke-SuiteSiteMigration' {
         (Get-FileHash $dest).Hash | Should -Be $existing
     }
 
+    It 'takes one source for a destination with two old names, and does not bring a removed copy back from the other' {
+        Write-Seed $script:P.Suite 'site-hygiene\suppressions.json' '{"suppressed":["PLAIN"]}'
+        Write-Seed $script:P.Suite 'site-hygiene\SiteHygiene.suppressions.json' '{"suppressed":["PREFIXED"]}'
+        $dest = Join-Path $script:P.Data 'sites\AB1\tools\site-hygiene\suppressions.json'
+        $first = Invoke-Mig $script:P
+        $first.Outcome | Should -Be 'Migrated'
+        [IO.File]::ReadAllText($dest) | Should -Match 'PREFIXED'
+        @($first.Items | Where-Object { $_.Destination -eq $dest }).Count | Should -Be 1
+        Remove-Item -LiteralPath $dest
+        $again = Invoke-Mig $script:P
+        Test-Path -LiteralPath $dest | Should -BeFalse
+        @($again.Items | Where-Object { $_.Destination -eq $dest -and $_.Status -eq 'SourceChanged' }).Count | Should -Be 1
+    }
+
     It 'reports a source that changed after the copy and does not overwrite the copy' {
         [void](Invoke-Mig $script:P)
         $dest = Join-Path $script:P.Data 'sites\AB1\tools\site-hygiene\lastscan.json'

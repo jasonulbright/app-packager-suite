@@ -81,14 +81,17 @@ BeforeAll {
                 function global:Test-SuiteCMDriveProvider { param($Drive, $Provider) -not $env:RV_DRIVE_PROVIDER -or $Provider -eq $env:RV_DRIVE_PROVIDER }
                 function global:Test-CMConnection { $env:RV_CONNECTED -eq 'True' }
                 function global:Disconnect-CMSite { $env:RV_DISCONNECT_CALLS = [string]([int]$env:RV_DISCONNECT_CALLS + 1); $env:RV_CONNECTED = 'False' }
-                function global:Connect-CMSite {
-                    param($SiteCode, $SMSProvider)
-                    $env:RV_CONNECT_CALLS = [string]([int]$env:RV_CONNECT_CALLS + 1)
-                    $env:RV_CONNECT_PROVIDER = [string]$SMSProvider
-                    # Short waits, so that a stop of the pipeline ends the stub between two of them.
-                    $deadline = (Get-Date).AddMilliseconds([int]$env:RV_CONNECT_MS)
-                    do { $released = $global:RvRelease.Wait(25) } until ($released -or (Get-Date) -ge $deadline)
-                    $true
+                # The worker names the connection command with its module, so the stub replaces the one of the module.
+                & (Get-Module SuiteCommon) {
+                    function script:Connect-CMSite {
+                        param($SiteCode, $SMSProvider)
+                        $env:RV_CONNECT_CALLS = [string]([int]$env:RV_CONNECT_CALLS + 1)
+                        $env:RV_CONNECT_PROVIDER = [string]$SMSProvider
+                        # Short waits, so that a stop of the pipeline ends the stub between two of them.
+                        $deadline = (Get-Date).AddMilliseconds([int]$env:RV_CONNECT_MS)
+                        do { $released = $global:RvRelease.Wait(25) } until ($released -or (Get-Date) -ge $deadline)
+                        $true
+                    }
                 }
             })
         [void]$stubs.Invoke()
@@ -317,6 +320,30 @@ Describe 'The site connection of the worker script' {
             [int]$env:RV_CONNECT_CALLS | Should -Be 1
         }
         finally { Open-StubConnection; $rs.Close(); $rs.Dispose() }
+    }
+
+    It 'calls the connection command of the library when a tool module exports one of the same name' {
+        $rs = New-StubRunspace -InfoProvider 'other'
+        $handle = $null
+        try {
+            $shadow = [powershell]::Create()
+            $shadow.Runspace = $rs
+            [void]$shadow.AddScript({
+                    New-Module -Name RvToolModule -ScriptBlock {
+                        function Connect-CMSite { param($SiteCode, $ProviderMachineName) throw 'the command of the tool module ran' }
+                        Export-ModuleMember -Function Connect-CMSite
+                    } | Import-Module -Global
+                    (Get-Command -Name Connect-CMSite).ModuleName
+                })
+            @($shadow.Invoke())[0] | Should -BeExactly 'RvToolModule'
+            $shadow.Dispose()
+            $handle = Start-SuiteBgWork -Runspace $rs -ScriptBlock $script:worker -ArgumentList @('ABC', 'prov', "param(`$State) `$State['Result'] = 'done'", @()) -NoTimer
+            Wait-Handle -Handle $handle
+            [string]$handle.State['Error'] | Should -BeNullOrEmpty
+            $handle.State['Result'] | Should -BeExactly 'done'
+            $env:RV_CONNECT_CALLS | Should -BeExactly '1'
+        }
+        finally { Open-StubConnection; Remove-TestBgHandle -Handle $handle; $rs.Close(); $rs.Dispose() }
     }
 
     It 'makes no connection when Cancel was set before the worker started' {

@@ -15,7 +15,7 @@
 - Write the shared site file from one process at a time.
 - Report a save that could not update the shared site file.
 - Retry old site data after a conflict, and keep files already copied.
-- Copy Pivots sessions that name no site only into their own site.
+- Skip Pivots sessions without a site when Pivots preferences name another site.
 
 ## [2026.12.04.0128] - 2026-12-04
 
