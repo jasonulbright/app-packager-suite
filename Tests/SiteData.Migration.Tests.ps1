@@ -328,6 +328,81 @@ Describe 'Invoke-SuiteSiteMigration' {
         }
     }
 
+    Context 'a first full run with PowerShell app preferences, over a journal record without keys' {
+        BeforeEach {
+            $script:Settings = Join-Path $script:P.Data 'sites\AB1\settings.json'
+            $script:Journal = Join-Path $script:P.Data 'sites\AB1\migration.json'
+            $script:Narrow = @{ SuiteRoot = $script:P.Suite; DataRoot = $script:P.Data; LocalRoot = $script:P.Local; NowUtc = $script:Fixed; Tool = 'app-packager-suite' }
+            function script:Get-SiteJson { Get-Content -LiteralPath $script:Settings -Raw | ConvertFrom-Json }
+            function script:Set-SiteJson { param($Object) [IO.File]::WriteAllText($script:Settings, ($Object | ConvertTo-Json -Depth 6)) }
+            function script:Get-SettingsItem { param($Report) @($Report.Items | Where-Object { $_.Destination -eq $script:Settings })[0] }
+            function script:Get-JournalItem { @((Get-Content -LiteralPath $script:Journal -Raw | ConvertFrom-Json).items | Where-Object { $_.destination -eq $script:Settings }) }
+            function script:Set-Journal {
+                param($Items)
+                [IO.File]::WriteAllText($script:Journal, ([pscustomobject]@{ schemaVersion = 1; kind = 'legacy-single-site'; startedUtc = '2026-11-20T08:00:00Z'; completedUtc = '2026-11-20T08:00:00Z'; items = @($Items) } | ConvertTo-Json -Depth 6))
+            }
+            function script:Remove-JournalKey {
+                $items = @((Get-Content -LiteralPath $script:Journal -Raw | ConvertFrom-Json).items)
+                foreach ($i in $items) { $i.PSObject.Properties.Remove('keys') }
+                Set-Journal $items
+            }
+            function script:New-ApdRecord {
+                param([string]$Id, [string]$Source, [string]$Destination)
+                [pscustomobject]@{ id = $Id; source = (Join-Path $script:Temp $Source); destination = $Destination; sha256 = ('0' * 64) }
+            }
+        }
+
+        It 'keeps a launcher key that the user <Change>' -ForEach @(
+            @{ Change = 'removed (SMSProvider)'; Site = @{ SiteCode = 'AB1' }; Key = 'SMSProvider'; Value = $null }
+            @{ Change = 'changed (SMSProvider)'; Site = @{ SiteCode = 'AB1'; SMSProvider = 'cm09.example.com' }; Key = 'SMSProvider'; Value = 'cm09.example.com' }
+            @{ Change = 'removed (SiteCode)'; Site = @{ SMSProvider = 'cm01.example.com' }; Key = 'SiteCode'; Value = $null }
+        ) {
+            [void](Invoke-SuiteSiteMigration @script:Narrow)
+            Remove-JournalKey
+            Set-SiteJson ([pscustomobject]$Site)
+            $item = Get-SettingsItem (Invoke-Mig $script:P)
+            $item.Status | Should -Be 'Copied'
+            $item.Detail | Should -Not -Match $Key
+            (Get-SiteJson).FileShareRoot | Should -Be '\\files.example.com\content$'
+            (Get-SiteJson).VersionMonitor.ServerFQDN | Should -Be 'cm01.example.com'
+            if ($null -eq $Value) { (Get-SiteJson).PSObject.Properties.Name | Should -Not -Contain $Key }
+            else { (Get-SiteJson).$Key | Should -Be $Value }
+            $tree = Get-TreeText $script:P.Data
+            (Get-SettingsItem (Invoke-Mig $script:P)).Status | Should -Be 'SourceChanged'
+            Get-TreeText $script:P.Data | Should -Be $tree
+        }
+
+        It 'takes nothing about SMSProvider from a record of APD, and keeps that record beside its own' {
+            $results = Join-Path $script:P.Data 'sites\AB1\results\CheckConfigMgrResult.csv'
+            Write-Seed $script:P.Data 'sites\AB1\settings.json' '{"SiteCode":"AB1","ProviderMachine":"cm01.example.com"}'
+            Write-Seed $script:P.Data 'sites\AB1\results\CheckConfigMgrResult.csv' ([IO.File]::ReadAllText((Join-Path $script:P.Local 'AppPackager\CheckConfigMgrResult.csv')))
+            Set-Journal @((New-ApdRecord 'settings' 'Apd\settings.json' $script:Settings), (New-ApdRecord 'check-cm-result' 'Apd\CheckConfigMgrResult.csv' $results))
+            (Get-SettingsItem (Invoke-Mig $script:P)).Status | Should -Be 'Copied'
+            (Get-SiteJson).SMSProvider | Should -Be 'cm01.example.com'
+            @((Get-JournalItem).id) | Should -Be @('ps.site-fields', 'settings')
+            $items = @((Get-Content -LiteralPath $script:Journal -Raw | ConvertFrom-Json).items | Where-Object { $_.destination -eq $results })
+            @($items.id) | Should -Be @('check-cm-result', 'ps.check-cm-result')
+            $tree = Get-TreeText $script:P.Data
+            [void](Invoke-Mig $script:P)
+            Get-TreeText $script:P.Data | Should -Be $tree
+        }
+
+        It 'replaces its own record of a destination and leaves the record of APD' {
+            [void](Invoke-SuiteSiteMigration @script:Narrow)
+            Remove-JournalKey
+            $own = @((Get-Content -LiteralPath $script:Journal -Raw | ConvertFrom-Json).items)
+            Set-Journal ($own + @(New-ApdRecord 'settings' 'Apd\settings.json' $script:Settings))
+            Set-SiteJson ([pscustomobject]@{ SiteCode = 'AB1' })
+            [void](Invoke-Mig $script:P)
+            $records = Get-JournalItem
+            @($records.id) | Should -Be @('ps.site-fields', 'settings')
+            $records[0].source | Should -Match 'AppPackager\.preferences\.json$'
+            @($records[0].keys) | Should -Contain 'SMSProvider'
+            $records[1].PSObject.Properties.Name | Should -Not -Contain 'keys'
+            (Get-SiteJson).PSObject.Properties.Name | Should -Not -Contain 'SMSProvider'
+        }
+    }
+
     It 'copies Version Monitor keys that appear after the first full run' {
         $monitor = Join-Path $script:P.Suite 'app-packager\VersionMonitor\monitor-config.json'
         $text = [IO.File]::ReadAllText($monitor)
