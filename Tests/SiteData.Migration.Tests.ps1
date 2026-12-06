@@ -372,6 +372,35 @@ Describe 'Invoke-SuiteSiteMigration' {
             Get-TreeText $script:P.Data | Should -Be $tree
         }
 
+        It 'keeps a key that the user <Change> in a later run of the launcher, over a record of the app preferences' -ForEach @(
+            @{ Change = 'removed (SMSProvider)'; Site = @{ SiteCode = 'AB1' }; Key = 'SMSProvider'; Value = $null }
+            @{ Change = 'changed (SMSProvider)'; Site = @{ SiteCode = 'AB1'; SMSProvider = 'cm09.example.com' }; Key = 'SMSProvider'; Value = 'cm09.example.com' }
+            @{ Change = 'removed (SiteCode)'; Site = @{ SMSProvider = 'cm01.example.com' }; Key = 'SiteCode'; Value = $null }
+        ) {
+            [void](Invoke-Mig $script:P)
+            Remove-JournalKey
+            Set-SiteJson ([pscustomobject]$Site)
+            $text = [IO.File]::ReadAllText($script:Settings)
+            (Get-SettingsItem (Invoke-SuiteSiteMigration @script:Narrow)).Status | Should -Be 'SourceChanged'
+            [IO.File]::ReadAllText($script:Settings) | Should -BeExactly $text
+            if ($null -eq $Value) { (Get-SiteJson).PSObject.Properties.Name | Should -Not -Contain $Key }
+            else { (Get-SiteJson).$Key | Should -Be $Value }
+        }
+
+        It 'keeps the keys of the app preferences listed when the launcher replaces a record without keys' {
+            [void](Invoke-Mig $script:P)
+            Remove-JournalKey
+            [void](Invoke-SuiteSiteMigration @script:Narrow)
+            $record = @(Get-JournalItem)[0]
+            foreach ($key in 'SiteCode', 'SMSProvider', 'FileShareRoot', 'VersionMonitor') { @($record.keys) | Should -Contain $key }
+            $site = Get-SiteJson
+            $site.PSObject.Properties.Remove('FileShareRoot')
+            Set-SiteJson $site
+            $text = [IO.File]::ReadAllText($script:Settings)
+            [void](Invoke-Mig $script:P)
+            [IO.File]::ReadAllText($script:Settings) | Should -BeExactly $text
+        }
+
         It 'takes nothing about SMSProvider from a record of APD, and keeps that record beside its own' {
             $results = Join-Path $script:P.Data 'sites\AB1\results\CheckConfigMgrResult.csv'
             Write-Seed $script:P.Data 'sites\AB1\settings.json' '{"SiteCode":"AB1","ProviderMachine":"cm01.example.com"}'
