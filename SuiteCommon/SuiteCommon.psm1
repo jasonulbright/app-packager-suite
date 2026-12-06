@@ -293,6 +293,50 @@ function Resolve-ConfigurationManagerModulePath {
     return $null
 }
 
+function Resolve-SuiteHostName {
+    # The full DNS name of a computer name, or $null when the lookup fails.
+    param([Parameter(Mandatory)][string]$Name)
+    try { return [string][System.Net.Dns]::GetHostEntry($Name).HostName }
+    catch { return $null }
+}
+
+function Test-SuiteCMDriveRoot {
+    # True when the root of a site drive names the provider: the same text, or one side in the short form that DNS
+    # resolves to the full name on the other side. The same first label does not prove the same host: the DNS suffix
+    # of this computer can complete the short name with another domain. A failed lookup is not a match.
+    param([AllowEmptyString()][string]$Root, [AllowEmptyString()][string]$Provider)
+    $have = $Root.Trim().TrimEnd('\')
+    $want = $Provider.Trim().TrimEnd('\')
+    if ($have -eq $want) { return $true }
+    if ($have.Contains('.') -eq $want.Contains('.') -or ($have -split '\.')[0] -ne ($want -split '\.')[0]) { return $false }
+    if ($have.Contains('.')) { $full = $have; $short = $want } else { $full = $want; $short = $have }
+    $resolved = Resolve-SuiteHostName -Name $short
+    return [bool]($resolved -and $resolved.TrimEnd('.') -eq $full.TrimEnd('.'))
+}
+
+function Test-SuiteCMDriveProvider {
+    <#
+    .SYNOPSIS
+        True when an open site drive can serve the provider that is asked for.
+    .DESCRIPTION
+        The root of the drive in the same text passes. The other name form (short or full) passes only when DNS completes
+        the short name to the full name and the connection of the drive is to that computer: an open drive keeps its
+        connection when DNS changes. A drive that does not show its server does not pass in the other form.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Drive, [AllowEmptyString()][string]$Provider)
+    $root = [string]$Drive.Root
+    if (-not (Test-SuiteCMDriveRoot -Root $root -Provider $Provider)) { return $false }
+    $have = $root.Trim().TrimEnd('\')
+    $want = $Provider.Trim().TrimEnd('\')
+    if ($have -eq $want) { return $true }
+    $full = $(if ($have.Contains('.')) { $have } else { $want }).TrimEnd('.')
+    $connected = ''
+    try { $connected = ([string]$Drive.Connection.NamedValueDictionary['ProviderMachineName']).TrimEnd('.') }
+    catch { Write-Verbose ('The drive does not show its server: {0}' -f $_.Exception.Message) }
+    return ($connected -eq $full)
+}
+
 function Connect-CMSite {
     <#
     .SYNOPSIS
@@ -305,8 +349,17 @@ function Connect-CMSite {
         tool modules resolving the CMSite location (current location is
         runspace-shared; drive visibility is session-state-scoped). An
         existing drive that fails Set-Location (provider restart) is torn
-        down and rebuilt from the provider. Saves the original location for
-        Disconnect-CMSite. Returns $true on success, $false on failure.
+        down and rebuilt from the provider. A drive that names the provider
+        in the other name form (short or full) stays only when DNS resolves
+        the short name to the full name and the connection of the drive is to
+        that computer; otherwise the drive is created again with the requested
+        provider. With the site verification, a connection to another site than
+        the one asked for is refused. The connect log line names the server of
+        the drive. Saves the original location for Disconnect-CMSite.
+        Returns $true on success, $false on failure.
+
+        An error that the module writes while it loads does not fail the
+        call when the ConfigMgr cmdlets are there after the import.
 
     .PARAMETER SMSProvider
         SMS Provider computer. Optional: falls back to the SUITE_CM_PROVIDER
@@ -318,6 +371,12 @@ function Connect-CMSite {
         [string]$CMModulePath = '',
         [switch]$SkipSiteVerification
     )
+
+    # A drive name is used as it is: a wildcard here would reach other drives of the session.
+    if ($SiteCode -notmatch '\A[A-Za-z0-9]{3}\z') {
+        Write-Log "'$SiteCode' is not a site code. A site code has three letters or digits." -Level ERROR
+        return $false
+    }
 
     # Capture only on a fresh connect: a reconnect/site-switch without an
     # intervening Disconnect-CMSite would otherwise overwrite the saved
@@ -334,18 +393,33 @@ function Connect-CMSite {
             return $false
         }
 
+        $importErrors = @()
         try {
+            # The module makes a site drive for each entry of the console's recent list while it loads. Two entries of
+            # one site (full and short server name) give "A drive with the name '<code>' already exists", and that
+            # error must not stop the import. The cmdlets decide.
             # -Global: this import runs in SuiteCommon's session state; without
             # it the CM cmdlets are visible only inside SuiteCommon, and every
             # consumer tool module's own Get-CM* calls fail with "term not
             # recognized" - the same visibility rule that forces -Scope Global
             # on the PSDrive below.
-            Import-Module $resolved -Force -DisableNameChecking -Global -ErrorAction Stop
-            Write-Log "Imported ConfigurationManager module from $resolved"
+            Import-Module $resolved -Force -DisableNameChecking -Global -ErrorAction SilentlyContinue -ErrorVariable importErrors
         }
         catch {
             Write-Log "Failed to import ConfigurationManager module: $_" -Level ERROR
             return $false
+        }
+        if (-not (Get-Command -Name Get-CMSite -ErrorAction SilentlyContinue)) {
+            Write-Log ("Failed to import ConfigurationManager module from {0}: {1}" -f $resolved, (@($importErrors) -join '; ')) -Level ERROR
+            return $false
+        }
+        Write-Log "Imported ConfigurationManager module from $resolved"
+        if (@($importErrors).Count -gt 0) {
+            # A second saved connection of the site code leaves the drive of the first one: name its server.
+            $note = ''
+            $loaded = Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction SilentlyContinue
+            if ($loaded -and [string]$loaded.Root) { $note = " The drive ${SiteCode}: points at '$($loaded.Root)'." }
+            Write-Log ("The ConfigurationManager module reported while it loaded: {0}{1}" -f (@($importErrors) -join '; '), $note) -Level WARN
         }
     }
 
@@ -361,7 +435,7 @@ function Connect-CMSite {
     # surfaces as the Get-CM* autoload failure.
     $siteDrive = Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction SilentlyContinue
 
-    if ($siteDrive -and -not [string]::IsNullOrWhiteSpace($provider) -and ([string]$siteDrive.Root -ne $provider)) {
+    if ($siteDrive -and -not [string]::IsNullOrWhiteSpace($provider) -and -not (Test-SuiteCMDriveProvider -Drive $siteDrive -Provider $provider)) {
         # Same site code bound to a different SMS Provider (the provider was
         # changed in a tool's options): rebind to the requested one. Stepping
         # off the drive first is mandatory - the drive you are located in
@@ -382,7 +456,7 @@ function Connect-CMSite {
             Write-Log ("Set-Location {0}: failed on existing drive ({1}); recreating it." -f $SiteCode, $_.Exception.Message) -Level WARN
             if ([string]::IsNullOrWhiteSpace($provider)) { $provider = [string]$siteDrive.Root }
             try { Set-Location -LiteralPath "$env:SystemDrive\" -ErrorAction SilentlyContinue } catch { $null = $_ }
-            Remove-PSDrive -Name $SiteCode -Force -ErrorAction SilentlyContinue
+            Remove-PSDrive -Name $SiteCode -PSProvider CMSite -Force -ErrorAction SilentlyContinue
             $siteDrive = $null
         }
     }
@@ -411,24 +485,37 @@ function Connect-CMSite {
         }
     }
 
+    # With no provider configured, the drive decides the server. The connect line names it.
+    $drive = Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction SilentlyContinue
+    $server = if ($drive -and [string]$drive.Root) { [string]$drive.Root } else { $provider }
+
     if (-not $SkipSiteVerification) {
         try {
             $site = Get-CMSite -SiteCode $SiteCode -ErrorAction Stop
-            Write-Log "Connected to site $SiteCode ($($site.SiteName))"
         }
         catch {
             Write-Log "Failed to connect to site $SiteCode : $_" -Level ERROR
             return $false
         }
+        # The name of a drive does not choose the site: the connection is to the site of the SMS Provider, and a server
+        # of a central administration site also returns the record of a child site.
+        $connected = ''
+        try {
+            $identity = @(Invoke-CMWmiQuery -Query 'SELECT * FROM SMS_Identification' -WhatIf:$false -Confirm:$false -ErrorAction Stop)
+            if ($identity.Count -gt 0) { $connected = [string]$identity[0].ThisSiteCode }
+        }
+        catch { Write-Log "The site of the connection to $server was not read: $_" -Level WARN }
+        if ($connected -and $connected -ne $SiteCode) {
+            Write-Log "The site code asked for is $SiteCode, but the connection to $server is to site $connected." -Level ERROR
+            return $false
+        }
+        Write-Log "Connected to site $SiteCode ($($site.SiteName)) on $server"
     }
     else {
-        Write-Log "Connected to ConfigMgr site: $SiteCode"
+        Write-Log "Connected to ConfigMgr site: $SiteCode on $server"
     }
 
-    if ([string]::IsNullOrWhiteSpace($provider)) {
-        $drive = Get-PSDrive -Name $SiteCode -PSProvider CMSite -ErrorAction SilentlyContinue
-        if ($drive) { $provider = [string]$drive.Root }
-    }
+    if ([string]::IsNullOrWhiteSpace($provider) -and $drive) { $provider = [string]$drive.Root }
 
     # Verbose-only sanity check: a drive named for the wrong site code
     # connects fine but every subsequent CM cmdlet dies with "Key cannot
@@ -843,6 +930,29 @@ function Write-SuiteSiteJsonFile {
     finally { if ($temp -and (Test-Path -LiteralPath $temp)) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue } }
 }
 
+function Enter-SuiteFileLock {
+    # A named mutex for one file, so that two processes do not read, change and replace it at the same time. Returns the
+    # held mutex, or $null when it is not free in time. Exit-SuiteFileLock releases it, on the same thread.
+    param([Parameter(Mandatory)][string]$Path, [int]$TimeoutMs = 10000)
+    $mutex = $null
+    try {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $hash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath($Path).ToLowerInvariant()))) }
+        finally { $sha.Dispose() }
+        $mutex = New-Object System.Threading.Mutex($false, ('Global\AppPackagerSuiteFile-' + $hash.Replace('-', '').Substring(0, 24)))
+        try { if ($mutex.WaitOne($TimeoutMs)) { return $mutex } }
+        catch [System.Threading.AbandonedMutexException] { return $mutex }
+    }
+    catch { Write-Verbose ('No lock for {0}: {1}' -f $Path, $_.Exception.Message) }
+    if ($mutex) { $mutex.Dispose() }
+    return $null
+}
+
+function Exit-SuiteFileLock {
+    param($Lock)
+    if ($Lock) { try { $Lock.ReleaseMutex() } finally { $Lock.Dispose() } }
+}
+
 function Get-SuiteSiteList {
     <#
     .SYNOPSIS
@@ -880,7 +990,8 @@ function Set-SuiteSiteIdentity {
         Creates sites\<SITE>\site.json, or updates it: the provider moves to the front of the list and lastUsedUtc is set.
     .DESCRIPTION
         -SiteCode takes a folder name (AB1 or AB1~2). Returns the folder name, or $null when the name is invalid or the file
-        could not be written. An existing site.json with another schemaVersion is left as it is.
+        could not be written or another process holds the file. An existing site.json with another schemaVersion is left
+        as it is.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification='Writes one small JSON file in the per-user data root.')]
     [CmdletBinding()]
@@ -897,33 +1008,39 @@ function Set-SuiteSiteIdentity {
     $now = $NowUtc.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture)
     $folder = Get-SuiteSiteFolder -SiteCode $parsed.FolderName -DataRoot $DataRoot
     $path = Join-Path $folder 'site.json'
-    $existing = Read-SuiteMigrationJson -Path $path
-    if (-not $existing -and (Test-Path -LiteralPath $path)) { return $null }
-    $providers = New-Object System.Collections.Generic.List[string]
-    $created = $now
-    $migratedFrom = ''
-    $labelText = ''
-    if ($existing) {
-        if ($existing.schemaVersion -ne 1) { return $parsed.FolderName }
-        if ($existing.createdUtc) { $created = [string]$existing.createdUtc }
-        if ($existing.migratedFrom) { $migratedFrom = [string]$existing.migratedFrom }
-        if ($existing.label) { $labelText = [string]$existing.label }
-        foreach ($p in @($existing.providers)) { if ($p) { $providers.Add([string]$p) } }
+    # Read, merge and replace are one step for every process that writes this file.
+    $lock = Enter-SuiteFileLock -Path $path
+    if (-not $lock) { return $null }
+    try {
+        $existing = Read-SuiteMigrationJson -Path $path
+        if (-not $existing -and (Test-Path -LiteralPath $path)) { return $null }
+        $providers = New-Object System.Collections.Generic.List[string]
+        $created = $now
+        $migratedFrom = ''
+        $labelText = ''
+        if ($existing) {
+            if ($existing.schemaVersion -ne 1) { return $parsed.FolderName }
+            if ($existing.createdUtc) { $created = [string]$existing.createdUtc }
+            if ($existing.migratedFrom) { $migratedFrom = [string]$existing.migratedFrom }
+            if ($existing.label) { $labelText = [string]$existing.label }
+            foreach ($p in @($existing.providers)) { if ($p) { $providers.Add([string]$p) } }
+        }
+        if ($Label) { $labelText = $Label.Trim() }
+        $p = ([string]$Provider).Trim()
+        if ($p) {
+            for ($i = $providers.Count - 1; $i -ge 0; $i--) { if ($providers[$i].Equals($p, [StringComparison]::OrdinalIgnoreCase)) { $providers.RemoveAt($i) } }
+            $providers.Insert(0, $p)
+        }
+        $node = [ordered]@{ schemaVersion = 1; siteCode = $parsed.SiteCode }
+        if ($labelText) { $node['label'] = $labelText }
+        $node['providers'] = @($providers.ToArray())
+        $node['createdUtc'] = $created
+        $node['lastUsedUtc'] = $now
+        if ($migratedFrom) { $node['migratedFrom'] = $migratedFrom }
+        if (-not (Write-SuiteSiteJsonFile -Path $path -Object $node)) { return $null }
+        return $parsed.FolderName
     }
-    if ($Label) { $labelText = $Label.Trim() }
-    $p = ([string]$Provider).Trim()
-    if ($p) {
-        for ($i = $providers.Count - 1; $i -ge 0; $i--) { if ($providers[$i].Equals($p, [StringComparison]::OrdinalIgnoreCase)) { $providers.RemoveAt($i) } }
-        $providers.Insert(0, $p)
-    }
-    $node = [ordered]@{ schemaVersion = 1; siteCode = $parsed.SiteCode }
-    if ($labelText) { $node['label'] = $labelText }
-    $node['providers'] = @($providers.ToArray())
-    $node['createdUtc'] = $created
-    $node['lastUsedUtc'] = $now
-    if ($migratedFrom) { $node['migratedFrom'] = $migratedFrom }
-    if (-not (Write-SuiteSiteJsonFile -Path $path -Object $node)) { return $null }
-    return $parsed.FolderName
+    finally { Exit-SuiteFileLock -Lock $lock }
 }
 
 function Set-SuiteActiveSite {
@@ -955,7 +1072,9 @@ function Resolve-SuiteToolSite {
         in the tool's own old prefs file. With no site the result has Active = $false and the tool keeps its old paths.
         With a site, the first start of the tool for that site copies the tool's old site data into
         sites\<SITE>\tools\<tool> (Invoke-SuiteSiteMigration -Tool: copy, verify the SHA-256, keep the old files) and writes
-        tools\<tool>\migrated.json. A later start skips the copy. A site that reuses a code (AB1~2) gets no copy.
+        tools\<tool>\migrated.json. A later start skips the copy. With an open conflict or a linked path there is no
+        tools\<tool>\migrated.json, and a later start tries again: it copies only what no earlier start copied. A site
+        that reuses a code (AB1~2) gets no copy.
         Returns Active, Tool, SiteFolder, SiteCode, Provider, Source, SiteRoot, ToolFolder, DataRoot, Migration, Reason.
     .PARAMETER Tool
         The tool folder name, for example site-hygiene.
@@ -1019,7 +1138,10 @@ function Resolve-SuiteToolSite {
                 $none.Reason = 'The copy of the old data into the site folder failed. This tool uses its old data location for this session. ' + [string]$report.Error
                 return $none
             }
-            if ($report.Outcome -ne 'done earlier' -and $report.Outcome -ne 'NothingMigrated') {
+            # A conflict or a linked path can be solved by the user, so a later start tries again. Data of another site
+            # stays blocked for this folder, and a second copy would bring back files that the user removed.
+            $open = @($report.Items | Where-Object { $_.Status -eq 'Conflict' -or ($_.Status -eq 'Blocked' -and $_.Detail -like '*junction or symbolic link') }).Count
+            if ($report.Outcome -ne 'done earlier' -and $report.Outcome -ne 'NothingMigrated' -and $open -eq 0) {
                 $copied = @($report.Items | Where-Object { $_.Status -eq 'Copied' }).Count
                 $node = [ordered]@{ schemaVersion = 1; tool = $Tool; siteCode = $parsed.FolderName; outcome = $report.Outcome; copiedItems = $copied; doneUtc = [datetime]::UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture) }
                 [void](Write-SuiteSiteJsonFile -Path $marker -Object $node)
@@ -1136,18 +1258,20 @@ function Save-SuiteToolPrefs {
         if ($Settings.ContainsKey($k)) { $siteTable[$k] = $Settings[$k] }
     }
     $okSite = Save-SuiteSettings -Path $sitePath -Settings $siteTable
+    $okIdentity = $true
     if ($okSite -and ($SiteKeys -contains 'SMSProvider') -and $Settings.ContainsKey('SMSProvider') -and -not [string]::IsNullOrWhiteSpace([string]$Settings['SMSProvider'])) {
         $current = ''
         $sj = Read-SuiteMigrationJson -Path (Join-Path $Site.SiteRoot 'site.json')
         if ($sj -and $sj.providers) { $current = [string](@($sj.providers)[0]) }
         if (-not $current.Equals(([string]$Settings['SMSProvider']).Trim(), [StringComparison]::OrdinalIgnoreCase)) {
-            [void](Set-SuiteSiteIdentity -SiteCode $Site.SiteFolder -Provider ([string]$Settings['SMSProvider']) -DataRoot $Site.DataRoot)
+            # site.json decides whether this runs, so a save after a failed update tries again.
+            $okIdentity = [bool](Set-SuiteSiteIdentity -SiteCode $Site.SiteFolder -Provider ([string]$Settings['SMSProvider']) -DataRoot $Site.DataRoot)
         }
     }
     $legacy = ConvertTo-SuiteSettingsTable -Path $Path
     foreach ($e in @($Settings.GetEnumerator())) { if ($SiteKeys -notcontains $e.Key) { $legacy[$e.Key] = $e.Value } }
     $okLegacy = Save-SuiteSettings -Path $Path -Settings $legacy
-    return ($okSite -and $okLegacy)
+    return ($okSite -and $okIdentity -and $okLegacy)
 }
 
 function Set-SuiteFooterNote {
@@ -3014,14 +3138,20 @@ function Get-SuiteUiWorkScript {
         try {
             # A Cancel that came before the worker started needs no connection to the site.
             if ($State['Cancel']) { throw (New-Object System.OperationCanceledException('Cancelled before the connection.')) }
-            # A blank provider is allowed: Connect-CMSite resolves it (SUITE_CM_PROVIDER or the drive). Providers are compared only when one is given.
+            # A blank provider is allowed: Connect-CMSite resolves it (SUITE_CM_PROVIDER or the drive).
             if ($SiteCode) {
                 $info = Get-CMConnectionInfo
-                if ($info -and ($info.SiteCode -ne $SiteCode -or ($SMSProvider -and $info.SMSProvider -ne $SMSProvider))) { Disconnect-CMSite }
+                # An open connection is reused only for the provider that Connect-CMSite takes now: the value of the call,
+                # else SUITE_CM_PROVIDER. With neither, any provider of the site stays.
+                $wanted = [string]$SMSProvider
+                if ([string]::IsNullOrWhiteSpace($wanted)) { $wanted = ([string]$env:SUITE_CM_PROVIDER).Trim() }
+                if ($info -and ($info.SiteCode -ne $SiteCode -or ($wanted -and $info.SMSProvider -ne $wanted))) { Disconnect-CMSite }
                 # A worker of an earlier call can have left the site drive: a cached connection is reused only on that drive.
                 $here = Get-Location
                 $onSiteDrive = [bool]($here -and $here.Drive -and $here.Drive.Name -eq $SiteCode)
-                if (-not (Test-CMConnection) -or -not $onSiteDrive) {
+                # The drive decides the server of every cmdlet, whatever the connection record says.
+                $served = [bool](-not $wanted -or ($onSiteDrive -and (Test-SuiteCMDriveProvider -Drive $here.Drive -Provider $wanted)))
+                if (-not (Test-CMConnection) -or -not $onSiteDrive -or -not $served) {
                     $step = $State['Progress']
                     $State['Progress'] = "Connecting to site $SiteCode..."
                     # Nothing has changed on the site during the connection, so a Cancel in this phase drops the work at
@@ -3036,7 +3166,8 @@ function Get-SuiteUiWorkScript {
                     }
                     finally { [System.Threading.Monitor]::Exit($gate) }
                     try {
-                        if (-not (Connect-CMSite -SiteCode $SiteCode -SMSProvider $SMSProvider)) {
+                        # Named with its module: a tool module can export a Connect-CMSite of its own into this runspace.
+                        if (-not (SuiteCommon\Connect-CMSite -SiteCode $SiteCode -SMSProvider $SMSProvider)) {
                             $State['ConnectFailed'] = $true
                             throw "Could not connect to site $SiteCode (provider $SMSProvider)."
                         }
@@ -3144,7 +3275,8 @@ function Invoke-SuiteUiWork {
 
     .OUTPUTS
         Result, Error (text or $null), ErrorRecord, CancelRequested, Abandoned (work that was dropped), NoSiteChange
-        (the dropped work had not reached the site: read-only work, or a Cancel while the connection was made),
+        (the dropped work made no site change: read-only work, or a Cancel while the connection was made; it can
+        have contacted the site),
         ConnectFailed, StreamErrorCount, State.
 
         An error that the work writes without throwing (Write-Error, or a cmdlet under -ErrorAction Continue) does not stop
@@ -4393,23 +4525,40 @@ function Read-SuiteMigrationMarker {
     param([string]$Path)
     $m = Read-SuiteMigrationJson -Path $Path
     $items = @()
-    if ($m -and $m.items) { $items = @($m.items | ForEach-Object { [pscustomobject]@{ id = [string]$_.id; source = [string]$_.source; destination = [string]$_.destination; sha256 = [string]$_.sha256 } }) }
+    if ($m -and $m.items) {
+        $items = @($m.items | ForEach-Object {
+                # keys: the top-level keys that a merge put in place. $null for a file, and for a record without the list.
+                $keys = $null
+                if ($_.PSObject.Properties['keys']) { $keys = @($_.keys | ForEach-Object { [string]$_ }) }
+                [pscustomobject]@{ id = [string]$_.id; source = [string]$_.source; destination = [string]$_.destination; sha256 = [string]$_.sha256; keys = $keys }
+            })
+    }
     [pscustomobject]@{ Items = $items; StartedUtc = $(if ($m) { [string]$m.startedUtc } else { '' }); CompletedUtc = $(if ($m) { [string]$m.completedUtc } else { '' }) }
+}
+
+function Test-SuiteMigrationRecordReplaced {
+    param($Record, [object[]]$Done)
+    if ($Record.id -notmatch '^(ps|suite)\.') { return $false }
+    $same = @($Done | Where-Object { $_.destination -ieq $Record.destination })
+    if (-not $same.Count -or $null -ne $Record.keys) { return [bool]$same.Count }
+    foreach ($d in $same) { if ($null -eq $d.keys -or $d.source -ieq $Record.source) { return $true } }
+    return $false
 }
 
 function Write-SuiteMigrationMarker {
     # The marker is the journal. It is written after each copy and changes only when its item list changes.
+    # A done item replaces the own record of its destination (id ps.* or suite.*). A record of APD stays.
+    # A record without keys of another source stays when the done item lists keys: the list cannot carry what that record shows.
     param([string]$SiteFolder, $Previous, [object[]]$Done, [bool]$Complete, [string]$Now)
     $path = Join-Path $SiteFolder 'migration.json'
-    $doneDest = @{}
-    foreach ($d in $Done) { $doneDest[$d.destination.ToLowerInvariant()] = $true }
-    $merged = @(@($Previous.Items | Where-Object { -not $doneDest.ContainsKey($_.destination.ToLowerInvariant()) }) + @($Done) |
-            Sort-Object { $_.destination.ToLowerInvariant() })
+    $order = @({ $_.destination.ToLowerInvariant() }, { $_.id }, { $_.source })
+    $merged = @(@($Previous.Items | Where-Object { -not (Test-SuiteMigrationRecordReplaced -Record $_ -Done $Done) }) + @($Done) |
+            Sort-Object $order)
     $same = (@($Previous.Items).Count -eq $merged.Count)
     if ($same) {
-        $prev = @($Previous.Items | Sort-Object { $_.destination.ToLowerInvariant() })
+        $prev = @($Previous.Items | Sort-Object $order)
         for ($i = 0; $i -lt $merged.Count; $i++) {
-            if ($prev[$i].id -ne $merged[$i].id -or $prev[$i].source -ne $merged[$i].source -or $prev[$i].destination -ne $merged[$i].destination -or $prev[$i].sha256 -ne $merged[$i].sha256) { $same = $false; break }
+            if ($prev[$i].id -ne $merged[$i].id -or $prev[$i].source -ne $merged[$i].source -or $prev[$i].destination -ne $merged[$i].destination -or $prev[$i].sha256 -ne $merged[$i].sha256 -or (@($prev[$i].keys) -join "`n") -cne (@($merged[$i].keys) -join "`n")) { $same = $false; break }
         }
     }
     $hasComplete = -not [string]::IsNullOrEmpty($Previous.CompletedUtc)
@@ -4422,7 +4571,11 @@ function Write-SuiteMigrationMarker {
         startedUtc        = $started
         completedUtc      = $completed
         keepOldFilesUntil = 'the release after the one that switches the stores (Q-112d); a later cleanup needs the owner''s approval'
-        items             = @($merged | ForEach-Object { [ordered]@{ id = $_.id; source = $_.source; destination = $_.destination; sha256 = $_.sha256 } })
+        items             = @($merged | ForEach-Object {
+                $entry = [ordered]@{ id = $_.id; source = $_.source; destination = $_.destination; sha256 = $_.sha256 }
+                if ($null -ne $_.keys) { $entry['keys'] = @($_.keys) }
+                $entry
+            })
     }
     $bytes = ConvertTo-SuiteMigrationJsonBytes -Object $node
     if (-not (Test-Path -LiteralPath $SiteFolder)) { [void](New-Item -ItemType Directory -Path $SiteFolder -Force) }
@@ -4457,7 +4610,8 @@ function Invoke-SuiteSiteMigration {
     .DESCRIPTION
         Each copy is accepted only when its SHA-256 equals the source. Old files stay and keep their content. Global items
         stay where they are. Secrets are never copied. A second run changes nothing. A run that stopped resumes where it
-        stopped. A destination with other content is kept and reported (Conflict). -DryRun lists every item with scope,
+        stopped. A file that an earlier run copied is not copied again, also when it was removed or changed since
+        (SourceChanged). A merged settings file is tracked by key: a key that no earlier run put in place is still added. Another destination with other content is kept and reported (Conflict). -DryRun lists every item with scope,
         source, destination and hash, and writes nothing. Without a site code nothing is migrated and the report says why.
         Returns a report object. Format-SuiteSiteMigrationReport turns it into text.
     .PARAMETER SuiteRoot
@@ -4511,32 +4665,45 @@ function Invoke-SuiteSiteMigration {
     $provider = ''
     $l = Read-SuiteMigrationJson -Path $launcherSettings
     if ($l -and $l.SMSProvider -and (-not $l.SiteCode -or ([string]$l.SiteCode).ToUpperInvariant() -eq $siteCode)) { $provider = [string]$l.SMSProvider }
-    if (Test-Path -LiteralPath $siteJson) {
-        $existingSite = Read-SuiteMigrationJson -Path $siteJson
-        if ($existingSite -and [string]$existingSite.siteCode -ceq $siteCode) {
-            $items.Add((New-SuiteMigrationItem 'site.json' 'site' '(identity)' $siteJson (Get-SuiteMigrationHash $siteJson) 'AlreadyDone' 'exists'))
+    $lock = $null
+    if (-not $dry) {
+        $lock = Enter-SuiteFileLock -Path $siteJson
+        if (-not $lock) {
+            $items.Add((New-SuiteMigrationItem 'site.json' 'site' '(identity)' $siteJson '' 'Failed' 'another process holds site.json'))
+            return [pscustomobject]@{ DryRun = $dry; SiteCode = $siteCode; SiteFolder = $siteFolder; Outcome = 'Failed'; Reason = ''; Items = $items.ToArray() }
         }
-        else { $items.Add((New-SuiteMigrationItem 'site.json' 'site' '(identity)' $siteJson '' 'Conflict' 'site.json exists for another site code or is not valid JSON; kept')) }
     }
-    else {
-        $providers = @(); if ($provider) { $providers = @($provider) }
-        $node = [ordered]@{ schemaVersion = 1; siteCode = $siteCode; providers = $providers; createdUtc = $now; lastUsedUtc = $now; migratedFrom = 'legacy-single-site' }
-        $bytes = ConvertTo-SuiteMigrationJsonBytes -Object $node
-        $h = Get-SuiteMigrationBytesHash $bytes
-        if ($dry) { $items.Add((New-SuiteMigrationItem 'site.json' 'site' '(identity)' $siteJson $h 'Planned')) }
+    try {
+        if (Test-Path -LiteralPath $siteJson) {
+            $existingSite = Read-SuiteMigrationJson -Path $siteJson
+            if ($existingSite -and [string]$existingSite.siteCode -ceq $siteCode) {
+                $items.Add((New-SuiteMigrationItem 'site.json' 'site' '(identity)' $siteJson (Get-SuiteMigrationHash $siteJson) 'AlreadyDone' 'exists'))
+            }
+            else { $items.Add((New-SuiteMigrationItem 'site.json' 'site' '(identity)' $siteJson '' 'Conflict' 'site.json exists for another site code or is not valid JSON; kept')) }
+        }
         else {
-            try { Write-SuiteMigrationVerified -Destination $siteJson -Bytes $bytes -ExpectedHash $h -Hook $Hook; $items.Add((New-SuiteMigrationItem 'site.json' 'site' '(identity)' $siteJson $h 'Copied')) }
-            catch [System.IO.InvalidDataException], [System.IO.IOException], [System.UnauthorizedAccessException] {
-                $items.Add((New-SuiteMigrationItem 'site.json' 'site' '(identity)' $siteJson '' 'Failed' $_.Exception.Message))
-                return [pscustomobject]@{ DryRun = $dry; SiteCode = $siteCode; SiteFolder = $siteFolder; Outcome = 'Failed'; Reason = ''; Items = $items.ToArray() }
+            $providers = @(); if ($provider) { $providers = @($provider) }
+            $node = [ordered]@{ schemaVersion = 1; siteCode = $siteCode; providers = $providers; createdUtc = $now; lastUsedUtc = $now; migratedFrom = 'legacy-single-site' }
+            $bytes = ConvertTo-SuiteMigrationJsonBytes -Object $node
+            $h = Get-SuiteMigrationBytesHash $bytes
+            if ($dry) { $items.Add((New-SuiteMigrationItem 'site.json' 'site' '(identity)' $siteJson $h 'Planned')) }
+            else {
+                try { Write-SuiteMigrationVerified -Destination $siteJson -Bytes $bytes -ExpectedHash $h -Hook $Hook; $items.Add((New-SuiteMigrationItem 'site.json' 'site' '(identity)' $siteJson $h 'Copied')) }
+                catch [System.IO.InvalidDataException], [System.IO.IOException], [System.UnauthorizedAccessException] {
+                    $items.Add((New-SuiteMigrationItem 'site.json' 'site' '(identity)' $siteJson '' 'Failed' $_.Exception.Message))
+                    return [pscustomobject]@{ DryRun = $dry; SiteCode = $siteCode; SiteFolder = $siteFolder; Outcome = 'Failed'; Reason = ''; Items = $items.ToArray() }
+                }
             }
         }
     }
+    finally { Exit-SuiteFileLock -Lock $lock }
 
     $addMerge = {
-        param($id, $source, $destination, $owned)
+        # For a marker record without a key list. $unproven: owned keys that a record of this source does not show as
+        # copied. $launcher: the launcher settings, whose record shows SiteCode and SMSProvider also under another source.
+        param($id, $source, $destination, $owned, $unproven, $launcher)
         if ($owned.Count -gt 0) {
-            $candidates.Add([pscustomobject]@{ Id = $id; Source = $source; Destination = $destination; Owned = $owned; Kind = 'merge'; Detail = '' })
+            $candidates.Add([pscustomobject]@{ Id = $id; Source = $source; Destination = $destination; Owned = $owned; Kind = 'merge'; Detail = ''; Unproven = @($unproven); Launcher = [string]$launcher })
         }
     }
     $settingsOwned = [ordered]@{}
@@ -4591,8 +4758,10 @@ function Invoke-SuiteSiteMigration {
         foreach ($k in @($ownedSet.Keys)) { foreach ($d in @(Remove-SuiteMigrationSecret -Node $ownedSet[$k] -Path ($k + '.'))) { $dropped.Add($d) } }
     }
     $settingsPrimary = $launcherSettings
+    # A record without keys never shows that the Version Monitor keys were copied: they exist only with a monitor configuration.
+    $unproven = @('VersionMonitor')
     if ($pp) { $settingsPrimary = $appPrefs }
-    & $addMerge 'ps.site-fields' $settingsPrimary (Join-Path $siteFolder 'settings.json') $settingsOwned
+    & $addMerge 'ps.site-fields' $settingsPrimary (Join-Path $siteFolder 'settings.json') $settingsOwned $unproven $launcherSettings
     & $addMerge 'ps.last-cm-version' $histPath (Join-Path (Join-Path $siteFolder 'state') 'app-state.json') $stateOwned
 
     $addFile = {
@@ -4619,10 +4788,14 @@ function Invoke-SuiteSiteMigration {
         }
         foreach ($f in @($files | Sort-Object FullName)) {
             $rel = $f.FullName.Substring($rootLen)
-            if ($note -eq 'sessions') {
+            if ($note -like 'sessions*') {
                 $sj = Read-SuiteMigrationJson -Path $f.FullName
                 if ($sj -and $sj.SiteCode -and ([string]$sj.SiteCode).ToUpperInvariant() -ne $siteCode) {
                     $items.Add((New-SuiteMigrationItem $id 'site' $f.FullName '' '' 'Blocked' "the session names site $($sj.SiteCode), not $siteCode; run the migration with -SiteCode $($sj.SiteCode)"))
+                    continue
+                }
+                if ($note -eq 'sessions-other-site' -and -not ($sj -and $sj.SiteCode)) {
+                    $items.Add((New-SuiteMigrationItem $id 'site' $f.FullName '' '' 'Blocked' "the session names no site and the preferences of Pivots and Scripts name another site than $siteCode"))
                     continue
                 }
             }
@@ -4674,17 +4847,24 @@ function Invoke-SuiteSiteMigration {
             }
         }
         if ($otherTools.ContainsKey($t.Tool)) { continue }
-        foreach ($f in $t.Files) { & $addFile $t.Id (Join-Path $toolDir $f[0]) (Join-Path $dest $f[1]) }
+        foreach ($f in $t.Files) {
+            # Two old names can give one destination. Then the file with the tool name is the only source: with two
+            # sources, the marker records one, and a copy that the user removed comes back from the other.
+            if ($f[0] -eq $f[1] -and @($t.Files | Where-Object { $_[0] -ne $f[0] -and $_[1] -eq $f[1] -and (Test-Path -LiteralPath (Join-Path $toolDir $_[0]) -PathType Leaf) }).Count) { continue }
+            & $addFile $t.Id (Join-Path $toolDir $f[0]) (Join-Path $dest $f[1])
+        }
         foreach ($d in $t.Folders) { & $addFolder $t.Id (Join-Path $toolDir $d[0]) (Join-Path $dest $d[1]) '' }
     }
     if (-not $Tool -or $Tool -eq 'pivots-and-scripts') {
         $pivotsRoot = Join-Path (Join-Path $LocalRoot 'SignalRidgeLabs') 'PivotsAndScripts'
         $pivotsDest = Get-SuiteSiteFolder -SiteCode $siteCode -Tool 'pivots-and-scripts' -DataRoot $DataRoot
-        & $addFolder 'suite.pivots-sessions' (Join-Path $pivotsRoot 'Sessions') (Join-Path $pivotsDest 'sessions') 'sessions'
         # Pivots and Scripts keeps its preferences in its data root, not beside the script. Only the site keys are copied.
+        # They are read first: a session with no site field belongs to the site that they name.
         $pivotsPrefsPath = Join-Path $pivotsRoot 'preferences.json'
         $pivotsPrefs = Read-SuiteMigrationJson -Path $pivotsPrefsPath
-        if ($pivotsPrefs -and (& $otherSite 'suite.pivots-prefs' $pivotsPrefsPath $pivotsPrefs.SiteCode)) { $pivotsPrefs = $null }
+        $sessions = 'sessions'
+        if ($pivotsPrefs -and (& $otherSite 'suite.pivots-prefs' $pivotsPrefsPath $pivotsPrefs.SiteCode)) { $pivotsPrefs = $null; $sessions = 'sessions-other-site' }
+        & $addFolder 'suite.pivots-sessions' (Join-Path $pivotsRoot 'Sessions') (Join-Path $pivotsDest 'sessions') $sessions
         if ($pivotsPrefs) {
             $pivotsOwned = [ordered]@{}
             foreach ($k in 'SiteCode', 'SMSProvider') { if ($pivotsPrefs.PSObject.Properties[$k] -and "$($pivotsPrefs.$k)" -ne '') { $pivotsOwned[$k] = $pivotsPrefs.$k } }
@@ -4699,8 +4879,10 @@ function Invoke-SuiteSiteMigration {
         $item = Invoke-SuiteMigrationCandidate -Candidate $c -DryRun:$dry -Hook $Hook -Marker $marker
         $items.Add($item)
         if ($item.Status -eq 'Failed') { $failed = $true }
-        if (-not $dry -and ($item.Status -eq 'Copied' -or $item.Status -eq 'AlreadyDone')) {
-            $done.Add([pscustomobject]@{ id = $item.Id; source = $item.Source; destination = $item.Destination; sha256 = $item.Sha256 })
+        $keys = $null
+        if ($item.PSObject.Properties['MarkerKeys']) { $keys = @($item.MarkerKeys) }
+        if (-not $dry -and ($item.Status -eq 'Copied' -or $item.Status -eq 'AlreadyDone' -or $null -ne $keys)) {
+            $done.Add([pscustomobject]@{ id = $item.Id; source = $item.Source; destination = $item.Destination; sha256 = $item.Sha256; keys = $keys })
             if ($item.Status -eq 'Copied') { Write-SuiteMigrationMarker -SiteFolder $siteFolder -Previous $marker -Done $done.ToArray() -Complete $false -Now $now }
         }
         if (-not $dry -and $item.Status -eq 'Copied' -and $Hook) { & $Hook 'item-done' $c.Destination }
@@ -4718,10 +4900,23 @@ function Invoke-SuiteSiteMigration {
     elseif ($dry) { $outcome = 'DryRun' }
     elseif ($copied -gt 0) { if ($problems) { $outcome = 'MigratedWithConflicts' } else { $outcome = 'Migrated' } }
     else { if ($problems -or $changedSource) { $outcome = 'NothingChangedWithConflicts' } else { $outcome = 'NothingChanged' } }
-    if (-not $dry -and -not $failed -and $problems -eq 0) {
-        Write-SuiteMigrationMarker -SiteFolder $siteFolder -Previous $marker -Done $done.ToArray() -Complete $true -Now $now
+    # With an open problem the marker stays incomplete. It still records what is in place, so a later run does not copy it.
+    if (-not $dry -and -not $failed -and ($problems -eq 0 -or $done.Count -gt 0)) {
+        Write-SuiteMigrationMarker -SiteFolder $siteFolder -Previous $marker -Done $done.ToArray() -Complete ($problems -eq 0) -Now $now
     }
     return [pscustomobject]@{ DryRun = $dry; SiteCode = $siteCode; SiteFolder = $siteFolder; Outcome = $outcome; Reason = ''; Items = $items.ToArray() }
+}
+
+function Test-SuiteMigrationRecorded {
+    # True when the marker records that this source is in place at this destination, from this run or an earlier one.
+    param($Candidate, $Marker)
+    return (@($Marker.Items | Where-Object { $_.destination -ieq $Candidate.Destination -and $_.source -ieq $Candidate.Source }).Count -gt 0)
+}
+
+function New-SuiteMigrationKeptItem {
+    # The destination of an earlier copy is gone or differs. The user or a tool did that, or the old file changed since.
+    param($Candidate, [string]$Sha256)
+    return (New-SuiteMigrationItem $Candidate.Id 'site' $Candidate.Source $Candidate.Destination $Sha256 'SourceChanged' 'copied earlier; kept as it is now')
 }
 
 function Invoke-SuiteMigrationCandidate {
@@ -4731,13 +4926,14 @@ function Invoke-SuiteMigrationCandidate {
         if ($c.Kind -eq 'merge') { return (Invoke-SuiteMigrationMerge -Candidate $c -DryRun:$DryRun -Hook $Hook -Marker $Marker) }
         $srcHash = Get-SuiteMigrationHash -Path $c.Source
         $detail = [string]$c.Detail
+        $recorded = Test-SuiteMigrationRecorded -Candidate $c -Marker $Marker
         if (Test-Path -LiteralPath $c.Destination -PathType Leaf) {
             $destHash = Get-SuiteMigrationHash -Path $c.Destination
             if ($destHash -eq $srcHash) { return (New-SuiteMigrationItem $c.Id 'site' $c.Source $c.Destination $srcHash 'AlreadyDone' $detail) }
-            $recorded = @($Marker.Items | Where-Object { $_.destination -ieq $c.Destination -and $_.source -ieq $c.Source -and $_.sha256 -eq $destHash }).Count -gt 0
-            if ($recorded) { return (New-SuiteMigrationItem $c.Id 'site' $c.Source $c.Destination $srcHash 'SourceChanged' 'the source changed after the earlier copy; the copy is kept as it is') }
+            if ($recorded) { return (New-SuiteMigrationKeptItem -Candidate $c -Sha256 $srcHash) }
             return (New-SuiteMigrationItem $c.Id 'site' $c.Source $c.Destination $srcHash 'Conflict' "the destination exists with different content (SHA-256 $destHash); both are kept")
         }
+        if ($recorded) { return (New-SuiteMigrationKeptItem -Candidate $c -Sha256 $srcHash) }
         if (Test-Path -LiteralPath $c.Destination -PathType Container) { return (New-SuiteMigrationItem $c.Id 'site' $c.Source $c.Destination $srcHash 'Conflict' 'the destination is a folder; kept') }
         if ($DryRun) { return (New-SuiteMigrationItem $c.Id 'site' $c.Source $c.Destination $srcHash 'Planned' $detail) }
         Copy-SuiteMigrationVerified -Source $c.Source -Destination $c.Destination -ExpectedHash $srcHash -Hook $Hook
@@ -4751,18 +4947,37 @@ function Invoke-SuiteMigrationCandidate {
 function Invoke-SuiteMigrationMerge {
     # A JSON file that another app or an earlier run may have written. An owned key is added when absent, accepted when
     # equal and a conflict when different. Existing keys are kept. Nothing is written when any key conflicts.
+    # A key that an earlier run put in place is left as it is now: not added again, and not a conflict.
     param($Candidate, [switch]$DryRun, [scriptblock]$Hook, $Marker)
     $c = $Candidate
     $owned = $c.Owned
-    $ownedBytes = ConvertTo-SuiteMigrationJsonBytes -Object ([pscustomobject]$owned)
-    $ownedHash = Get-SuiteMigrationBytesHash $ownedBytes
+    $ownedHash = Get-SuiteMigrationBytesHash (ConvertTo-SuiteMigrationJsonBytes -Object ([pscustomobject]$owned))
+    $placed = New-Object System.Collections.Generic.List[string]
+    foreach ($m in @($Marker.Items | Where-Object { $_.destination -ieq $c.Destination })) {
+        if ($null -ne $m.keys) { foreach ($key in $m.keys) { $placed.Add($key) } }
+        elseif ($m.source -ieq $c.Source) { foreach ($key in $owned.Keys) { if ($c.Unproven -notcontains $key) { $placed.Add($key) } } }
+        elseif ($c.Launcher -and $m.source -ieq $c.Launcher) { foreach ($key in 'SiteCode', 'SMSProvider') { if ($owned.Contains($key)) { $placed.Add($key) } } }
+        # A record of the app preferences shows SiteCode. It shows no SMSProvider: that key comes from the launcher settings.
+        elseif ($c.Launcher -and $m.id -ceq 'ps.site-fields' -and [IO.Path]::GetFileName([string]$m.source) -ieq 'AppPackager.preferences.json') { if ($owned.Contains('SiteCode')) { $placed.Add('SiteCode') } }
+    }
+    $new = @($owned.Keys | Where-Object { $placed -notcontains $_ })
+    # The record lists only keys that a record lists or that this run owns.
+    $listed = New-Object System.Collections.Generic.List[string]
+    foreach ($m in @($Marker.Items | Where-Object { $_.destination -ieq $c.Destination -and $null -ne $_.keys })) { foreach ($key in $m.keys) { $listed.Add($key) } }
+    $record = @(@($listed.ToArray()) + @($owned.Keys) | Sort-Object -Unique)
     if (-not (Test-Path -LiteralPath $c.Destination -PathType Leaf)) {
-        if ($DryRun) { return (New-SuiteMigrationItem $c.Id 'site' $c.Source $c.Destination $ownedHash 'Planned' ('keys: ' + (@($owned.Keys) -join ', '))) }
-        Write-SuiteMigrationVerified -Destination $c.Destination -Bytes $ownedBytes -ExpectedHash $ownedHash -Hook $Hook
-        return (New-SuiteMigrationItem $c.Id 'site' $c.Source $c.Destination $ownedHash 'Copied' ('keys: ' + (@($owned.Keys) -join ', ')))
+        if (-not $new.Count) { return (New-SuiteMigrationKeptItem -Candidate $c -Sha256 $ownedHash) }
+        $part = [ordered]@{}
+        foreach ($key in $new) { $part[$key] = $owned[$key] }
+        $bytes = ConvertTo-SuiteMigrationJsonBytes -Object ([pscustomobject]$part)
+        $hash = Get-SuiteMigrationBytesHash $bytes
+        if ($DryRun) { return (New-SuiteMigrationItem $c.Id 'site' $c.Source $c.Destination $hash 'Planned' ('keys: ' + ($new -join ', '))) }
+        Write-SuiteMigrationVerified -Destination $c.Destination -Bytes $bytes -ExpectedHash $hash -Hook $Hook
+        return (Add-SuiteMigrationMarkerKey -Item (New-SuiteMigrationItem $c.Id 'site' $c.Source $c.Destination $hash 'Copied' ('keys: ' + ($new -join ', '))) -Key $record)
     }
     $existing = Read-SuiteMigrationJson -Path $c.Destination
     if ($null -eq $existing -or $existing -isnot [pscustomobject]) {
+        if (-not $new.Count) { return (New-SuiteMigrationKeptItem -Candidate $c -Sha256 $ownedHash) }
         return (New-SuiteMigrationItem $c.Id 'site' $c.Source $c.Destination $ownedHash 'Conflict' 'the destination exists and is not a JSON object; kept')
     }
     $conflicts = @(); $toAdd = @()
@@ -4770,19 +4985,32 @@ function Invoke-SuiteMigrationMerge {
         if (-not $existing.PSObject.Properties[$key]) { $toAdd += $key }
         elseif ((ConvertTo-SuiteMigrationCanonical $existing.$key) -ne (ConvertTo-SuiteMigrationCanonical $owned[$key])) { $conflicts += $key }
     }
-    if ($conflicts.Count -gt 0) {
-        $destHash = Get-SuiteMigrationHash -Path $c.Destination
-        $recorded = @($Marker.Items | Where-Object { $_.destination -ieq $c.Destination -and $_.source -ieq $c.Source -and $_.sha256 -eq $destHash }).Count -gt 0
-        if ($recorded) { $status = 'SourceChanged'; $lead = 'the source changed after the earlier copy; kept: ' } else { $status = 'Conflict'; $lead = 'the destination has other values for: ' }
-        return (New-SuiteMigrationItem $c.Id 'site' $c.Source $c.Destination $ownedHash $status ($lead + ($conflicts -join ', ') + '; both are kept'))
+    if (-not $conflicts.Count -and -not $toAdd.Count) {
+        return (Add-SuiteMigrationMarkerKey -Item (New-SuiteMigrationItem $c.Id 'site' $c.Source $c.Destination (Get-SuiteMigrationHash -Path $c.Destination) 'AlreadyDone') -Key $record)
     }
-    if ($toAdd.Count -eq 0) { return (New-SuiteMigrationItem $c.Id 'site' $c.Source $c.Destination (Get-SuiteMigrationHash -Path $c.Destination) 'AlreadyDone') }
+    $newConflicts = @($conflicts | Where-Object { $new -contains $_ })
+    if ($newConflicts.Count) {
+        return (New-SuiteMigrationItem $c.Id 'site' $c.Source $c.Destination $ownedHash 'Conflict' ('the destination has other values for: ' + ($newConflicts -join ', ') + '; both are kept'))
+    }
+    $toAdd = @($toAdd | Where-Object { $new -contains $_ })
+    if (-not $toAdd.Count) {
+        $kept = New-SuiteMigrationKeptItem -Candidate $c -Sha256 $ownedHash
+        if ($new.Count) { $kept = Add-SuiteMigrationMarkerKey -Item $kept -Key $record }
+        return $kept
+    }
     foreach ($key in $toAdd) { Add-Member -InputObject $existing -NotePropertyName $key -NotePropertyValue $owned[$key] }
     $bytes = ConvertTo-SuiteMigrationJsonBytes -Object $existing
     $hash = Get-SuiteMigrationBytesHash $bytes
     if ($DryRun) { return (New-SuiteMigrationItem $c.Id 'site' $c.Source $c.Destination $hash 'Planned' ('adds keys: ' + ($toAdd -join ', '))) }
     Write-SuiteMigrationVerified -Destination $c.Destination -Bytes $bytes -ExpectedHash $hash -Hook $Hook -Overwrite
-    return (New-SuiteMigrationItem $c.Id 'site' $c.Source $c.Destination $hash 'Copied' ('adds keys: ' + ($toAdd -join ', ')))
+    return (Add-SuiteMigrationMarkerKey -Item (New-SuiteMigrationItem $c.Id 'site' $c.Source $c.Destination $hash 'Copied' ('adds keys: ' + ($toAdd -join ', '))) -Key $record)
+}
+
+function Add-SuiteMigrationMarkerKey {
+    # The keys that the marker records for this item.
+    param($Item, [string[]]$Key)
+    Add-Member -InputObject $Item -NotePropertyName MarkerKeys -NotePropertyValue $Key
+    return $Item
 }
 
 function Format-SuiteSiteMigrationReport {

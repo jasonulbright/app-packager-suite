@@ -19,10 +19,14 @@ BeforeAll {
     # global scope; a global stub makes the command mockable without a CM
     # console in the test session.
     function global:Get-CMSite { param([string]$SiteCode) throw 'stub Get-CMSite reached without a mock' }
+    function global:Invoke-CMWmiQuery { [CmdletBinding(SupportsShouldProcess)] param($Query) if ($PSCmdlet.ShouldProcess($Query)) { throw 'stub Invoke-CMWmiQuery reached without a mock' } }
+    # The tests set and remove this variable of the process. The value that it had comes back at the end.
+    $script:SavedProvider = $env:SUITE_CM_PROVIDER
 }
 
 AfterAll {
-    Remove-Item -LiteralPath 'function:\Get-CMSite' -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath 'function:\Get-CMSite', 'function:\Invoke-CMWmiQuery' -ErrorAction SilentlyContinue
+    $env:SUITE_CM_PROVIDER = $script:SavedProvider
 }
 
 # ============================================================================
@@ -408,6 +412,189 @@ Describe 'Connect-CMSite' {
         }
     }
 
+    It 'keeps the drive <Root> for the provider <Provider>' -ForEach @(
+        @{ Root = 'CM01'; Provider = 'cm01.contoso.com'; Lookups = 1 }
+        @{ Root = 'cm01.contoso.com'; Provider = 'CM01'; Lookups = 1 }
+        @{ Root = 'CM01.contoso.com\'; Provider = 'cm01.CONTOSO.com'; Lookups = 0 }
+    ) {
+        InModuleScope SuiteCommon -Parameters @{ Root = $Root; Provider = $Provider; Lookups = $Lookups } {
+            param($Root, $Provider, $Lookups)
+            $script:__root = $Root
+            Mock Resolve-SuiteHostName { 'cm01.contoso.com' }
+            Mock Get-Module { [pscustomobject]@{ Name = 'ConfigurationManager' } } -ParameterFilter { $Name -eq 'ConfigurationManager' }
+            Mock Get-PSDrive { [pscustomobject]@{ Name = 'MCM'; Root = $script:__root; Connection = [pscustomobject]@{ NamedValueDictionary = @{ ProviderMachineName = 'CM01.contoso.com' } } } } -ParameterFilter { $PSProvider -eq 'CMSite' }
+            Mock Remove-PSDrive { }
+            Mock New-PSDrive { }
+            Mock Set-Location { }
+            Mock Write-Log { }
+
+            Connect-CMSite -SiteCode 'MCM' -SMSProvider $Provider -SkipSiteVerification | Should -BeTrue
+
+            Should -Invoke Remove-PSDrive -Times 0 -Exactly
+            Should -Invoke New-PSDrive -Times 0 -Exactly
+            Should -Invoke Resolve-SuiteHostName -Times $Lookups -Exactly
+            (Get-CMConnectionInfo).SMSProvider | Should -Be $Provider
+            Disconnect-CMSite
+        }
+    }
+
+    It 'replaces the drive <Root> for <Provider> when its connection is to <Connected>' -ForEach @(
+        @{ Root = 'cm01'; Provider = 'cm01.contoso.com'; Connected = 'cm01.fabrikam.com' }
+        @{ Root = 'cm01.contoso.com'; Provider = 'cm01'; Connected = '' }
+    ) {
+        InModuleScope SuiteCommon -Parameters @{ Root = $Root; Provider = $Provider; Connected = $Connected } {
+            param($Root, $Provider, $Connected)
+            $script:__root = $Root
+            $script:__connected = $Connected
+            Mock Resolve-SuiteHostName { 'cm01.contoso.com' }
+            Mock Get-Module { [pscustomobject]@{ Name = 'ConfigurationManager' } } -ParameterFilter { $Name -eq 'ConfigurationManager' }
+            Mock Get-PSDrive {
+                if ($script:__connected) { [pscustomobject]@{ Name = 'MCM'; Root = $script:__root; Connection = [pscustomobject]@{ NamedValueDictionary = @{ ProviderMachineName = $script:__connected } } } }
+                else { [pscustomobject]@{ Name = 'MCM'; Root = $script:__root } }
+            } -ParameterFilter { $PSProvider -eq 'CMSite' }
+            Mock Remove-PSDrive { }
+            Mock New-PSDrive { }
+            Mock Set-Location { }
+            Mock Write-Log { }
+
+            Connect-CMSite -SiteCode 'MCM' -SMSProvider $Provider -SkipSiteVerification | Should -BeTrue
+
+            Should -Invoke Remove-PSDrive -Times 1 -Exactly
+            Should -Invoke New-PSDrive -Times 1 -Exactly -ParameterFilter { $Root -eq $Provider }
+            Disconnect-CMSite
+        }
+    }
+
+    It 'connects: <Result> when the connection is to site <Site>' -ForEach @(
+        @{ Site = 'MCM'; Result = $true }
+        @{ Site = 'CAS'; Result = $false }
+    ) {
+        InModuleScope SuiteCommon -Parameters @{ Site = $Site; Result = $Result } {
+            param($Site, $Result)
+            $script:__site = $Site
+            Mock Get-Module { [pscustomobject]@{ Name = 'ConfigurationManager' } } -ParameterFilter { $Name -eq 'ConfigurationManager' }
+            Mock Get-PSDrive { $null } -ParameterFilter { $PSProvider -eq 'CMSite' }
+            Mock New-PSDrive { }
+            Mock Set-Location { }
+            Mock Get-CMSite { [pscustomobject]@{ SiteName = 'Lab Site' } }
+            Mock Invoke-CMWmiQuery { [pscustomobject]@{ ThisSiteCode = $script:__site } }
+            Mock Write-Log { }
+
+            Connect-CMSite -SiteCode 'MCM' -SMSProvider 'cm01.contoso.com' | Should -Be $Result
+
+            if (-not $Result) { Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Level -eq 'ERROR' -and $Message -like '*MCM*site CAS*' } }
+            Disconnect-CMSite
+        }
+    }
+
+    It 'refuses the site code <Code> before it looks for a drive' -ForEach @(
+        @{ Code = 'MC*' }
+        @{ Code = 'M?M' }
+        @{ Code = 'MCM1' }
+    ) {
+        InModuleScope SuiteCommon -Parameters @{ Code = $Code } {
+            param($Code)
+            Mock Get-PSDrive { }
+            Mock Remove-PSDrive { }
+            Mock Write-Log { }
+
+            Connect-CMSite -SiteCode $Code -SMSProvider 'cm01.contoso.com' | Should -BeFalse
+
+            Should -Invoke Get-PSDrive -Times 0 -Exactly
+            Should -Invoke Remove-PSDrive -Times 0 -Exactly
+        }
+    }
+
+    It 'replaces the drive <Root> for the provider <Provider> when DNS gives <Resolved>' -ForEach @(
+        @{ Root = 'cm01.fabrikam.com'; Provider = 'cm01'; Resolved = 'cm01.contoso.com' }
+        @{ Root = 'cm01'; Provider = 'cm01.fabrikam.com'; Resolved = 'cm01.contoso.com' }
+        @{ Root = 'cm01.contoso.com'; Provider = 'cm01'; Resolved = $null }
+    ) {
+        InModuleScope SuiteCommon -Parameters @{ Root = $Root; Provider = $Provider; Resolved = $Resolved } {
+            param($Root, $Provider, $Resolved)
+            $script:__root = $Root
+            $script:__resolved = $Resolved
+            Mock Resolve-SuiteHostName { $script:__resolved }
+            Mock Get-Module { [pscustomobject]@{ Name = 'ConfigurationManager' } } -ParameterFilter { $Name -eq 'ConfigurationManager' }
+            Mock Get-PSDrive { [pscustomobject]@{ Name = 'MCM'; Root = $script:__root } } -ParameterFilter { $PSProvider -eq 'CMSite' }
+            Mock Remove-PSDrive { }
+            Mock New-PSDrive { }
+            Mock Set-Location { }
+            Mock Write-Log { }
+
+            Connect-CMSite -SiteCode 'MCM' -SMSProvider $Provider -SkipSiteVerification | Should -BeTrue
+
+            Should -Invoke Resolve-SuiteHostName -Times 1 -Exactly -ParameterFilter { $Name -eq 'cm01' }
+            Should -Invoke Remove-PSDrive -Times 1 -Exactly
+            Should -Invoke New-PSDrive -Times 1 -Exactly -ParameterFilter { $Root -eq $Provider }
+            Disconnect-CMSite
+        }
+    }
+
+    It 'resolves a computer name through DNS and answers null for a name that does not resolve' {
+        InModuleScope SuiteCommon {
+            Resolve-SuiteHostName -Name 'localhost' | Should -Not -BeNullOrEmpty
+            Resolve-SuiteHostName -Name 'no-such-host.invalid' | Should -BeNullOrEmpty
+        }
+    }
+
+    It 'names the server of the drive in the connect line when no provider is configured' {
+        Remove-Item Env:\SUITE_CM_PROVIDER -ErrorAction SilentlyContinue
+        InModuleScope SuiteCommon {
+            Mock Get-Module { [pscustomobject]@{ Name = 'ConfigurationManager' } } -ParameterFilter { $Name -eq 'ConfigurationManager' }
+            Mock Get-PSDrive { [pscustomobject]@{ Name = 'MCM'; Root = 'cm02.contoso.com' } } -ParameterFilter { $PSProvider -eq 'CMSite' }
+            Mock Set-Location { }
+            Mock Write-Log { }
+
+            Connect-CMSite -SiteCode 'MCM' -SkipSiteVerification | Should -BeTrue
+
+            Should -Invoke Write-Log -ParameterFilter { $Message -eq 'Connected to ConfigMgr site: MCM on cm02.contoso.com' } -Times 1 -Exactly
+            Disconnect-CMSite
+        }
+    }
+
+    It 'names the server of the drive in the connect line after the site verification' {
+        Remove-Item Env:\SUITE_CM_PROVIDER -ErrorAction SilentlyContinue
+        InModuleScope SuiteCommon {
+            function script:Get-CMSite { param($SiteCode) $null = $SiteCode; [pscustomobject]@{ SiteName = 'Primary' } }
+            try {
+                Mock Get-Module { [pscustomobject]@{ Name = 'ConfigurationManager' } } -ParameterFilter { $Name -eq 'ConfigurationManager' }
+                Mock Get-PSDrive { [pscustomobject]@{ Name = 'MCM'; Root = 'cm02.contoso.com' } } -ParameterFilter { $PSProvider -eq 'CMSite' }
+                Mock Set-Location { }
+                Mock Write-Log { }
+
+                Connect-CMSite -SiteCode 'MCM' | Should -BeTrue
+
+                Should -Invoke Write-Log -ParameterFilter { $Message -eq 'Connected to site MCM (Primary) on cm02.contoso.com' } -Times 1 -Exactly
+                Disconnect-CMSite
+            }
+            finally { Remove-Item -LiteralPath 'function:\Get-CMSite' -ErrorAction SilentlyContinue }
+        }
+    }
+
+    It 'replaces the drive <Root> of another host than <Provider>' -ForEach @(
+        @{ Root = 'cm02'; Provider = 'cm01.contoso.com' }
+        @{ Root = 'cm01.fabrikam.com'; Provider = 'cm01.contoso.com' }
+        @{ Root = 'cm010'; Provider = 'cm01.contoso.com' }
+    ) {
+        InModuleScope SuiteCommon -Parameters @{ Root = $Root; Provider = $Provider } {
+            param($Root, $Provider)
+            $script:__root = $Root
+            Mock Get-Module { [pscustomobject]@{ Name = 'ConfigurationManager' } } -ParameterFilter { $Name -eq 'ConfigurationManager' }
+            Mock Get-PSDrive { [pscustomobject]@{ Name = 'MCM'; Root = $script:__root } } -ParameterFilter { $PSProvider -eq 'CMSite' }
+            Mock Remove-PSDrive { }
+            Mock New-PSDrive { }
+            Mock Set-Location { }
+            Mock Write-Log { }
+
+            Connect-CMSite -SiteCode 'MCM' -SMSProvider $Provider -SkipSiteVerification | Should -BeTrue
+
+            Should -Invoke Remove-PSDrive -Times 1 -Exactly
+            Should -Invoke New-PSDrive -Times 1 -Exactly -ParameterFilter { $Root -eq $Provider }
+            Disconnect-CMSite
+        }
+    }
+
     It 'rebuilds a stale drive whose Set-Location fails, reusing its root' {
         InModuleScope SuiteCommon {
             $script:__slCalls = 0
@@ -454,6 +641,63 @@ Describe 'Connect-CMSite' {
             Connect-CMSite -SiteCode 'MCM' -SMSProvider 'cm01.contoso.com' -SkipSiteVerification | Should -BeTrue
 
             Should -Invoke Get-CMSite -Times 0 -Exactly
+        }
+    }
+}
+
+Describe 'Connect-CMSite and the import of the console module' {
+    # A stand-in in the module scope answers as the import of the console module does for a second saved connection of one
+    # site: an error of the import command, which ends the import only under -ErrorAction Stop.
+    BeforeAll {
+        $script:ModuleFile = Join-Path $TestDrive 'ConfigurationManager.psd1'
+        Set-Content -LiteralPath $script:ModuleFile -Encoding Ascii -Value '@{ }'
+    }
+    BeforeEach {
+        Remove-Item Env:\SUITE_CM_PROVIDER -ErrorAction SilentlyContinue
+        InModuleScope SuiteCommon {
+            function script:Import-Module {
+                [CmdletBinding()]
+                param([Parameter(Position = 0)]$Name, [switch]$Force, [switch]$DisableNameChecking, [switch]$Global)
+                $null = $Name, $Force, $DisableNameChecking, $Global
+                $fault = New-Object System.InvalidOperationException("A drive with the name 'ZZQ' already exists.")
+                $PSCmdlet.WriteError((New-Object System.Management.Automation.ErrorRecord($fault, 'DriveAlreadyExists', 'ResourceExists', $null)))
+            }
+            Mock Get-Module { } -ParameterFilter { $Name -eq 'ConfigurationManager' }
+            Mock Get-PSDrive { [pscustomobject]@{ Name = 'ZZQ'; Root = 'cm01.contoso.com' } } -ParameterFilter { $PSProvider -eq 'CMSite' }
+            Mock New-PSDrive { throw 'must not be called' }
+            Mock Set-Location { }
+            Mock Write-Log { }
+        }
+    }
+    AfterEach {
+        InModuleScope SuiteCommon {
+            Remove-Item -LiteralPath 'function:\Import-Module' -ErrorAction SilentlyContinue
+            Mock Write-Log { }
+            Disconnect-CMSite
+        }
+    }
+
+    It 'connects when the import reports a drive that exists already, also under the Stop preference' {
+        InModuleScope SuiteCommon -Parameters @{ Path = $script:ModuleFile } {
+            param($Path)
+            $ErrorActionPreference = 'Stop'
+            Mock Get-Command { 'loaded' } -ParameterFilter { $Name -eq 'Get-CMSite' }
+
+            Connect-CMSite -SiteCode 'ZZQ' -SMSProvider 'cm01.contoso.com' -CMModulePath $Path -SkipSiteVerification | Should -BeTrue
+
+            Should -Invoke Write-Log -ParameterFilter { $Level -eq 'WARN' -and $Message -match "already exists.*The drive ZZQ: points at 'cm01\.contoso\.com'\." } -Times 1 -Exactly
+        }
+    }
+
+    It 'fails and names the import error when the import gives no cmdlets' {
+        InModuleScope SuiteCommon -Parameters @{ Path = $script:ModuleFile } {
+            param($Path)
+            Mock Get-Command { } -ParameterFilter { $Name -eq 'Get-CMSite' }
+
+            Connect-CMSite -SiteCode 'ZZQ' -SMSProvider 'cm01.contoso.com' -CMModulePath $Path -SkipSiteVerification | Should -BeFalse
+
+            Should -Invoke Write-Log -ParameterFilter { $Level -eq 'ERROR' -and $Message -match 'already exists' } -Times 1 -Exactly
+            Should -Invoke Set-Location -Times 0 -Exactly
         }
     }
 }

@@ -1,5 +1,25 @@
 # Changelog
 
+## [2026.12.05.0129] - 2026-12-05
+
+## 13 connection and site data fixes in the shared library
+
+### Fixed
+
+- Connect when the ConfigMgr console saved one site twice.
+- Keep a drive for the other form of the server name only when confirmed.
+- Name the site server in the connection log line.
+- Reconnect when the environment variable names another server and none is given.
+- Refuse a connection to another site than the one asked for.
+- Reconnect when the site drive names another server than the provider.
+- Write the shared site file from one process at a time.
+- Report a save that could not update the shared site file.
+- Retry old site data after a conflict, and keep files already copied.
+- Copy Version Monitor settings after the launcher copied the site settings.
+- Keep a removed SMS Provider removed after an earlier release copied it.
+- Copy Version Monitor and SMS Provider settings that an earlier record never copied.
+- Skip Pivots sessions without a site when Pivots preferences name another site.
+
 ## [2026.12.04.0128] - 2026-12-04
 
 ## 1 component refreshed: Intune publishing with WSUS and duplicate console sites
