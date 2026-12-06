@@ -2,7 +2,7 @@
 
 ## [2026.12.05.0129] - 2026-12-05
 
-## 12 connection and site data fixes in the shared library
+## 13 connection and site data fixes in the shared library
 
 ### Fixed
 
@@ -17,6 +17,7 @@
 - Retry old site data after a conflict, and keep files already copied.
 - Copy Version Monitor settings after the launcher copied the site settings.
 - Keep a removed SMS Provider removed after an earlier release copied it.
+- Copy Version Monitor and SMS Provider settings that an earlier record never copied.
 - Skip Pivots sessions without a site when Pivots preferences name another site.
 
 ## [2026.12.04.0128] - 2026-12-04
