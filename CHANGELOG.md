@@ -20,6 +20,21 @@
 - Copy Version Monitor and SMS Provider settings that an earlier record never copied.
 - Skip Pivots sessions without a site when Pivots preferences name another site.
 
+### Installer
+
+- Carry app-packager 2026.12.05.0178.
+- Carry collection-and-compliance-manager 2026.12.05.0034.
+- Carry collection-manager 2026.12.05.0038.
+- Carry deployment-helper 2026.12.05.0034.
+- Carry detection-tester 2026.12.05.0030.
+- Carry device-inspector 2026.12.05.0022.
+- Carry dp-content-manager 2026.12.05.0029.
+- Carry installer-analysis 2026.12.05.0035.
+- Carry maintenance-window-manager 2026.12.05.0029.
+- Carry pivots-and-scripts 2026.12.05.0022.
+- Carry site-hygiene 2026.12.05.0047.
+- Carry update-planner 2026.12.05.0019.
+
 ## [2026.12.04.0128] - 2026-12-04
 
 ## 1 component refreshed: Intune publishing with WSUS and duplicate console sites
