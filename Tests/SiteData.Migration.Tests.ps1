@@ -637,3 +637,20 @@ Describe 'Invoke-SuiteSiteMigration without a site code' {
         Get-ProfileText $p | Should -Be $before
     }
 }
+
+Describe 'Migration secret name list' {
+    It 'pins the list text' {
+        InModuleScope SuiteCommon {
+            $script:SuiteMigrationSecretName | Should -BeExactly 'token|secret|password|passwd|pwd|apikey|api_key|api-key|privatekey|private_key|private-key|accesskey|access_key|access-key|authorization|connectionstring|connection_string|connection-string|credential|protected|webhook'
+        }
+    }
+    It 'drops every secret-like name at any depth and keeps the others' {
+        InModuleScope SuiteCommon {
+            $node = '{"Keep":1,"Pwd":"a","Inner":{"Api-Key":"b","private_key":"c","AccessKey":"d","Authorization":"e","ConnectionString":"f","SiteCode":"AB1"}}' | ConvertFrom-Json
+            $dropped = @(Remove-SuiteMigrationSecret -Node $node)
+            $dropped.Count | Should -Be 6
+            $node.PSObject.Properties.Name | Should -Be @('Keep', 'Inner')
+            $node.Inner.PSObject.Properties.Name | Should -Be @('SiteCode')
+        }
+    }
+}

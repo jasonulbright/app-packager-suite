@@ -35,7 +35,7 @@ The ring plan keeps its own fields (`Format`, `SchemaVersion`, `Name`, `Rings` a
 
 ## Content limits
 
-- No password, token, key, credential or webhook. The writer refuses text that has a property whose name holds `token`, `secret`, `password`, `apikey`, `credential` or `webhook`.
+- No password, token, key, credential or webhook. The writer refuses text that has a property whose name holds `token`, `secret`, `password`, `passwd`, `pwd`, `apikey`, `privatekey`, `accesskey`, `authorization`, `connectionstring`, `credential` or `webhook`. A `_` or `-` between the words of `api key`, `private key`, `access key` and `connection string` also counts.
 - Names, versions, ids and dates only. No application payload and no path of the user.
 
 ## Write
