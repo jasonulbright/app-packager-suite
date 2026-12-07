@@ -1,5 +1,13 @@
 # Changelog
 
+## [2026.12.07.0130] - 2026-12-07
+
+## 1 component refreshed: 28 fixes to MSIX packaging and version ranking
+
+### Installer
+
+- Carry app-packager 2026.12.06.0179: package Unity Hub and AxCrypt as MSIX, rank pre-releases below their release, keep secrets out of the site file.
+
 ## [2026.12.05.0129] - 2026-12-05
 
 ## 13 connection and site data fixes in the shared library
