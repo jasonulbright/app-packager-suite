@@ -134,7 +134,7 @@ Context 'Write-SuiteHandoff' {
     }
     It 'refuses a property that may hold a secret, at any depth' {
         $root = Join-Path $TestDrive 'w5'
-        foreach ($name in 'Password', 'ApiKey', 'clientSecret', 'AuthToken', 'Credential', 'WebhookUrl') {
+        foreach ($name in 'Password', 'ApiKey', 'clientSecret', 'AuthToken', 'Credential', 'WebhookUrl', 'Pwd', 'Api-Key', 'private_key', 'AccessKey', 'Authorization', 'ConnectionString') {
             $json = '{ "Format": "x", "SchemaVersion": 1, "Rings": [ { "Name": "a", "Inner": { "' + $name + '": "v" } } ] }'
             $r = Write-SuiteHandoff -SiteCode 'AB1' -Kind 'ring-plan' -Json $json -DataRoot $root
             $r.Ok | Should -BeFalse -Because $name
