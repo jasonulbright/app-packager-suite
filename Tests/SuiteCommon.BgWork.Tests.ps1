@@ -95,6 +95,27 @@ Describe 'Repair-WindowsPowerShellModulePath' {
             $env:PSModulePath = $saved
         }
     }
+
+    It 'drops the Modules folder of a portable PowerShell 7 that has a pwsh.exe beside it' {
+        if ($PSVersionTable.PSEdition -eq 'Core') { Set-ItResult -Skipped -Because 'a PowerShell 7 host keeps its own roots'; return }
+        $saved = $env:PSModulePath
+        try {
+            $portable = Join-Path $TestDrive 'pwsh7portable'
+            [void](New-Item -ItemType Directory -Path (Join-Path $portable 'Modules') -Force)
+            Set-Content -LiteralPath (Join-Path $portable 'pwsh.exe') -Value '' -Encoding Ascii
+            $other = Join-Path $TestDrive 'ConsoleBin'
+            [void](New-Item -ItemType Directory -Path $other -Force)
+            $winPs = Join-Path $PSHOME 'Modules'
+            $env:PSModulePath = (Join-Path $portable 'Modules') + ';' + $winPs + ';' + $other
+            Repair-WindowsPowerShellModulePath | Should -BeTrue
+            $roots = @($env:PSModulePath -split ';')
+            $roots | Should -Not -Contain (Join-Path $portable 'Modules')
+            $roots | Should -Contain $winPs
+            $roots | Should -Contain $other
+        } finally {
+            $env:PSModulePath = $saved
+        }
+    }
 }
 
 Describe 'Stop-SuiteBgWork graveyard lifecycle' {
