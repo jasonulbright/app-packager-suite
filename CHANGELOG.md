@@ -1,5 +1,28 @@
 # Changelog
 
+## [2026.12.07.0131] - 2026-12-07
+
+## 12 components refreshed: six more secret names dropped from the site file copy
+
+### Fixed
+
+- Drop six more secret names from the shared site file copy.
+
+### Installer
+
+- Carry app-packager 2026.12.07.0180.
+- Carry collection-and-compliance-manager 2026.12.07.0035.
+- Carry collection-manager 2026.12.07.0039.
+- Carry deployment-helper 2026.12.07.0035.
+- Carry detection-tester 2026.12.07.0031.
+- Carry device-inspector 2026.12.07.0023.
+- Carry dp-content-manager 2026.12.07.0030.
+- Carry installer-analysis 2026.12.07.0036.
+- Carry maintenance-window-manager 2026.12.07.0030.
+- Carry pivots-and-scripts 2026.12.07.0023.
+- Carry site-hygiene 2026.12.07.0048.
+- Carry update-planner 2026.12.07.0020.
+
 ## [2026.12.07.0130] - 2026-12-07
 
 ## 1 component refreshed: 28 fixes to MSIX packaging and version ranking
