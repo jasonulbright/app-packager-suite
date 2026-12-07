@@ -127,7 +127,7 @@ Rules:
 
 - Copy, never move. The old files stay in place and keep their content for at least one release. A later cleanup is a separate step with the owner's approval.
 - A copy counts only when its SHA-256 equals the source. A copy that does not match stops the run. The old files stay in use.
-- Site items go to `sites\<SITE>\` for the site code that is configured now. Global items stay where they are. A secret is never copied. The copy of a settings file keeps only the keys that the scope manifest lists, and it drops any property whose name contains token, secret, password, apikey, credential, protected or webhook.
+- Site items go to `sites\<SITE>\` for the site code that is configured now. Global items stay where they are. A secret is never copied. The copy of a settings file keeps only the keys that the scope manifest lists, and it drops any property whose name contains token, secret, password, passwd, pwd, apikey, privatekey, accesskey, authorization, connectionstring, credential, protected or webhook (a `_` or `-` between the words of api key, private key, access key and connection string also counts).
 - A source that names another site (its own `SiteCode` differs) is not copied into this site folder. The report says so. A run with `-SiteCode` for that site copies it.
 - No site code is configured (APD: `SiteCodeSaved` is not true, or the code is invalid; suite: no code in `suite.settings.json` or `AppPackager.preferences.json`, and none given): nothing is migrated, nothing is created, and the report says why.
 - Idempotent. A second run changes nothing and reports `NothingChanged`.
