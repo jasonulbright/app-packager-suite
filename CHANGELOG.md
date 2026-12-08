@@ -1,5 +1,13 @@
 # Changelog
 
+## [2026.12.08.0133] - 2026-12-08
+
+## 1 component refreshed: 7 packagers repaired
+
+### Installer
+
+- Carry app-packager 2026.12.08.0182.
+
 ## [2026.12.07.0132] - 2026-12-07
 
 ## 12 components refreshed: 0 internal references left in the lexicon copy
