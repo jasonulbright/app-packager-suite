@@ -207,19 +207,19 @@ $mainXaml = @'
                            Foreground="{DynamicResource MahApps.Brushes.Gray1}" Margin="0,0,6,0"/>
                 <ComboBox x:Name="cmbSite" Grid.Column="1" Width="90" FontSize="12" Padding="6,3,6,3" IsEditable="True"
                           Controls:TextBoxHelper.Watermark="AB1" VerticalAlignment="Center" Margin="0,0,14,0"
-                          ToolTip="The active site. Pick a known site or type a new three-character site code, then choose Save. Tools you start next use this site. A tool that is already open keeps its site until you restart it."/>
+                          ToolTip="Select a known site or enter a new three-character site code, then select Save."/>
                 <TextBlock Grid.Column="2" Text="SMS Provider" FontSize="12" VerticalAlignment="Center"
                            Foreground="{DynamicResource MahApps.Brushes.Gray1}" Margin="0,0,6,0"/>
                 <TextBox x:Name="txtProvider" Grid.Column="3" FontSize="12" Padding="6,3,6,3"
                          Controls:TextBoxHelper.Watermark="cm01.example.com" VerticalAlignment="Center" Margin="0,0,14,0"
-                         ToolTip="The SMS Provider server of the site. It is saved with the site and passed to the tools you start."/>
+                         ToolTip="Enter the name of the SMS Provider server of the site."/>
                 <Button x:Name="btnSaveProfile" Grid.Column="4" Content="Save" MinWidth="70" Height="28"
                         Style="{DynamicResource MahApps.Styles.Button.Square.Accent}"
                         Controls:ControlsHelper.ContentCharacterCasing="Normal" Margin="0,0,14,0"
-                        ToolTip="Saves the site and its SMS Provider and makes it the active site for every tool you start next."/>
+                        ToolTip="Save the site and its SMS Provider as the active site for the next tools."/>
                 <TextBlock x:Name="txtThemeLabel" Grid.Column="5" Text="Dark Theme" FontSize="11"
                            VerticalAlignment="Center" Margin="0,0,6,0"/>
-                <Controls:ToggleSwitch x:Name="toggleTheme" Grid.Column="6" VerticalAlignment="Center"
+                <Controls:ToggleSwitch x:Name="toggleTheme" Grid.Column="6" VerticalAlignment="Center" ToolTip="Switch between the dark theme and the light theme."
                                        OnContent="" OffContent="" MinWidth="0"/>
             </Grid>
         </Border>
@@ -229,8 +229,8 @@ $mainXaml = @'
             <DockPanel>
                 <Button x:Name="btnUpdateNow" DockPanel.Dock="Right" Content="Update" MinWidth="90" Height="28" Margin="8,0,0,0"
                         Style="{DynamicResource MahApps.Styles.Button.Square.Accent}" Controls:ControlsHelper.ContentCharacterCasing="Normal"
-                        ToolTip="Downloads the signed suite installer, verifies it, closes the launcher and installs the update"/>
-                <Button x:Name="btnReleaseNotes" DockPanel.Dock="Right" Content="Release notes" MinWidth="110" Height="28" Margin="8,0,0,0"
+                        ToolTip="Download the signed installer, check it, close the launcher and install the update."/>
+                <Button x:Name="btnReleaseNotes" DockPanel.Dock="Right" ToolTip="Open the release notes of the new suite version in the web browser." Content="Release notes" MinWidth="110" Height="28" Margin="8,0,0,0"
                         Style="{DynamicResource MahApps.Styles.Button.Square}" Controls:ControlsHelper.ContentCharacterCasing="Normal"/>
                 <TextBlock x:Name="txtUpdate" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"/>
             </DockPanel>
@@ -242,7 +242,7 @@ $mainXaml = @'
 
         <Border Grid.Row="3" Padding="14,6,14,6" Background="{DynamicResource MahApps.Brushes.Gray10}">
             <DockPanel>
-                <Button x:Name="btnCheckUpdates" DockPanel.Dock="Right" Content="Check for updates" Height="24" Padding="8,0" Margin="12,0,0,0"
+                <Button x:Name="btnCheckUpdates" DockPanel.Dock="Right" ToolTip="Check whether a newer suite version is available." Content="Check for updates" Height="24" Padding="8,0" Margin="12,0,0,0"
                         Style="{DynamicResource MahApps.Styles.Button.Square}" Controls:ControlsHelper.ContentCharacterCasing="Normal"/>
                 <TextBlock x:Name="txtStatus" Text="Ready." VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
             </DockPanel>
