@@ -39,6 +39,22 @@ The version is `YYYY.MM.DD.BBBB`: the release date, then a four-digit, zero-padd
 ```
 
 3. Run the tests with Pester 5.7.1 under Windows PowerShell 5.1 (`powershell.exe`) and under PowerShell 7 (`pwsh.exe`): `Invoke-Pester -Path Tests`. Any failure on either host stops the release. The workflow runs the same tests on both hosts and stops before the build when one fails.
+
+   The repository x guard matrix (`Tests\RepoGuardMatrix.Tests.ps1`) reads the Tests folder of the 11 component repositories. Without them 165 of its tests skip. For a local or lab run, clone the 11 repositories beside the suite clone and set `SUITE_REQUIRE_REPOS=1`, as `.github/workflows/ci.yml` does. Then a missing repository fails its test and does not skip it:
+
+   ```powershell
+   $repos = 'collection-and-compliance-manager', 'collection-manager', 'deployment-helper', 'detection-tester', 'device-inspector', 'dp-content-manager', 'installer-analysis', 'maintenance-window-manager', 'pivots-and-scripts', 'site-hygiene', 'update-planner'
+   $parent = Split-Path -Parent (Get-Location)   # run from the suite clone; the repositories go in its parent folder
+   foreach ($repo in $repos) {
+       git clone --quiet --depth 1 "https://github.com/jasonulbright/$repo.git" (Join-Path $parent $repo)
+       if ($LASTEXITCODE -ne 0) { throw "clone failed for $repo" }
+   }
+   $env:SUITE_REQUIRE_REPOS = '1'
+   Import-Module Pester -RequiredVersion 5.7.1
+   Invoke-Pester -Path Tests
+   ```
+
+   To clone the repositories into another folder, set `SUITE_REPOS_ROOT` to that folder. On the lab, `tools\Run-LabProbe.ps1 -WithRepos` does the clone, sets both variables and removes the clones at the end: `.\tools\Run-LabProbe.ps1 -Worktree <suite clone> -WithRepos -ProbeArgs 'Import-Module Pester -RequiredVersion 5.7.1; Invoke-Pester -Path .\Tests -Output Minimal'`.
 4. Commit as `Release <version>: <summary>`, then tag and push:
 
 ```bash
