@@ -1,5 +1,29 @@
 # Changelog
 
+## [2026.12.07.0132] - 2026-12-07
+
+## 12 components refreshed: 0 internal references left in the lexicon copy
+
+### Changed
+
+- Remove internal references from the lexicon copy.
+- Load the shared library under a portable PowerShell 7.
+
+### Installer
+
+- Carry app-packager 2026.12.07.0181.
+- Carry collection-and-compliance-manager 2026.12.07.0036.
+- Carry collection-manager 2026.12.07.0040.
+- Carry deployment-helper 2026.12.07.0036.
+- Carry detection-tester 2026.12.07.0032.
+- Carry device-inspector 2026.12.07.0024.
+- Carry dp-content-manager 2026.12.07.0031.
+- Carry installer-analysis 2026.12.07.0037.
+- Carry maintenance-window-manager 2026.12.07.0031.
+- Carry pivots-and-scripts 2026.12.07.0024.
+- Carry site-hygiene 2026.12.07.0049.
+- Carry update-planner 2026.12.07.0021.
+
 ## [2026.12.07.0131] - 2026-12-07
 
 ## 12 components refreshed: six more secret names dropped from the site file copy
