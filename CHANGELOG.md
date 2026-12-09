@@ -1,5 +1,13 @@
 # Changelog
 
+## [2026.12.08.0134] - 2026-12-08
+
+## 1 component refreshed: Admin Service discovery
+
+### Installer
+
+- Carry app-packager 2026.12.08.0183.
+
 ## [2026.12.08.0133] - 2026-12-08
 
 ## 1 component refreshed: 7 packagers repaired
