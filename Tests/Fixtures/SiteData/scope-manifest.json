@@ -25,6 +25,17 @@
       "note": "SMS Provider FQDN. Also listed in site.json providers."
     },
     {
+      "id": "apd.discovery-source",
+      "app": "apd",
+      "kind": "setting",
+      "location": "settings.json",
+      "key": "DiscoverySource",
+      "scope": "site",
+      "import": "on",
+      "target": "settings.json",
+      "note": "Inventory source of Discover: SqlDatabase or AdminService. A site file holds it only for AdminService."
+    },
+    {
       "id": "apd.sql-server",
       "app": "apd",
       "kind": "setting",
