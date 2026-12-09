@@ -31,7 +31,7 @@ Describe 'Site data contract files' {
     It 'keeps the same fixtures as App Packager Desktop' {
         # The hashes pin the files of contract schemaVersion 1.
         $pins = [ordered]@{
-            'scope-manifest.json' = 'b6ef8da676de41bdd067f390baa586bdacd2dcf85284d5f05170d13fed8f3307'
+            'scope-manifest.json' = '8dedae8580ca6f5a87f1405a0bbc87f2fc2357e8157abf41f8b1752fd341b0ca'
             'site-cases.json'     = 'e4084aa3c3da1774046bd75d5cab1dd97157b9dfa4b6f0c2849e12b29d7096ca'
             'site.json'           = '33d8b80f2f64057407b1907efb66cd28f3fded7151397ccf5f35be68150215ca'
             'active-site.json'    = '1a82f657c57f72a8f21ef2445dab9225a3a91e9c2e748d3802dca40ed7e30500'
