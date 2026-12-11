@@ -1,5 +1,15 @@
 # Changelog
 
+## [2026.12.11.0135] - 2026-12-11
+
+## 3 components refreshed: failed devices, inventory CSV and device list preview
+
+### Installer
+
+- Carry deployment-helper 2026.12.10.0037.
+- Carry site-hygiene 2026.12.10.0050.
+- Carry collection-manager 2026.12.10.0041.
+
 ## [2026.12.08.0134] - 2026-12-08
 
 ## 1 component refreshed: Admin Service discovery
