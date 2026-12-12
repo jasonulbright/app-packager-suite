@@ -1,5 +1,13 @@
 # Changelog
 
+## [2026.12.12.0137] - 2026-12-12
+
+## 3 checks added to Site Hygiene: PKG-02, PKG-03 and TSQ-07
+
+### Installer
+
+- Carry site-hygiene 2026.12.12.0052.
+
 ## [2026.12.12.0136] - 2026-12-12
 
 ## 12 components refreshed: matching tooltip wording
