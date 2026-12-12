@@ -27,6 +27,7 @@
 
         # Identity
         'Get-SuiteCommonVersion'
+        'Get-SuiteErrorText'
         'Repair-WindowsPowerShellModulePath'
 
         # Site data contract
