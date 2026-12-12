@@ -1,5 +1,14 @@
 # Changelog
 
+## [2026.12.12.0138] - 2026-12-12
+
+## 1 of 13 components refreshed
+
+### Installer
+
+- Carry device-inspector 2026.12.12.0026; the other components are unchanged.
+- Device Inspector now says why one device is not up to date.
+
 ## [2026.12.12.0137] - 2026-12-12
 
 ## 3 checks added to Site Hygiene: PKG-02, PKG-03 and TSQ-07
