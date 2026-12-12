@@ -63,3 +63,19 @@ Describe 'Get-SuiteErrorText with the console library' {
         Get-SuiteErrorText -Code 5 | Should -BeExactly ([System.ComponentModel.Win32Exception]5).Message
     }
 }
+
+Describe 'Get-SuiteErrorText console library location' {
+    BeforeAll {
+        & (Get-Module SuiteCommon) { $script:SuiteErrorTextType = $null }
+        Mock -ModuleName SuiteCommon Resolve-ConfigurationManagerModulePath { Join-Path $TestDrive 'ConfigurationManager.psd1' }
+    }
+    AfterAll {
+        & (Get-Module SuiteCommon) { $script:SuiteErrorTextType = $null }
+    }
+
+    It 'asks the module path resolver once, and gives the Windows text when no library is there' {
+        Get-SuiteErrorText -Code 5 | Should -BeExactly ([System.ComponentModel.Win32Exception]5).Message
+        Get-SuiteErrorText -Code 5 | Should -BeExactly ([System.ComponentModel.Win32Exception]5).Message
+        Should -Invoke -ModuleName SuiteCommon Resolve-ConfigurationManagerModulePath -Times 1 -Exactly -Scope Describe
+    }
+}
