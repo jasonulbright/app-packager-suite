@@ -1,5 +1,28 @@
 # Changelog
 
+## [2026.12.12.0136] - 2026-12-12
+
+## 12 components refreshed: matching tooltip wording
+
+### Installer
+
+- Carry app-packager 2026.12.12.0184.
+- Carry collection-and-compliance-manager 2026.12.12.0037.
+- Carry collection-manager 2026.12.12.0042.
+- Carry deployment-helper 2026.12.12.0038.
+- Carry detection-tester 2026.12.12.0033.
+- Carry device-inspector 2026.12.12.0025.
+- Carry dp-content-manager 2026.12.12.0032.
+- Carry installer-analysis 2026.12.12.0038.
+- Carry maintenance-window-manager 2026.12.12.0032.
+- Carry pivots-and-scripts 2026.12.12.0025.
+- Carry site-hygiene 2026.12.12.0051.
+- Carry update-planner 2026.12.12.0022.
+
+### Changed
+
+- Tooltips use the same wording in every tool, and the shared dialog buttons say "dialog".
+
 ## [2026.12.11.0135] - 2026-12-11
 
 ## 3 components refreshed: failed devices, inventory CSV and device list preview
