@@ -3318,8 +3318,9 @@ function Get-SuiteErrorText {
         $win32 = 0
         if ($number -gt 0 -and $number -le 65535) {
             $win32 = [int]$number
-        } elseif (($number -band 0xFFFF0000L) -eq 0xFFFFFFFF80070000L) {
-            $win32 = [int]($number -band 0xFFFFL)
+        } elseif ($number -ge -2147024896 -and $number -le -2146959361) {
+            # 0x80070000 to 0x8007FFFF as signed numbers.
+            $win32 = [int]($number + 2147024896)
         }
         if ($win32 -gt 0) {
             $message = ([System.ComponentModel.Win32Exception]$win32).Message.Trim()
