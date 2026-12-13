@@ -1,5 +1,26 @@
 # Changelog
 
+## [2026.12.12.0139] - 2026-12-12
+
+## 12 of 13 components refreshed: error codes with their text
+
+### Installer
+
+- Carry app-packager 2026.12.12.0185.
+- Carry collection-and-compliance-manager 2026.12.12.0038.
+- Carry collection-manager 2026.12.12.0043.
+- Carry deployment-helper 2026.12.12.0039.
+- Carry detection-tester 2026.12.12.0034.
+- Carry device-inspector 2026.12.12.0027.
+- Carry dp-content-manager 2026.12.12.0033.
+- Carry installer-analysis 2026.12.12.0039.
+- Carry maintenance-window-manager 2026.12.12.0033.
+- Carry pivots-and-scripts 2026.12.12.0026.
+- Carry site-hygiene 2026.12.12.0053.
+- Carry update-planner 2026.12.12.0023.
+- Add the function that gives the text of an error code to the shared library.
+- Deployment Helper, Device Inspector, Site Hygiene and Update Planner show the text of error codes.
+
 ## [2026.12.12.0138] - 2026-12-12
 
 ## 1 of 13 components refreshed
