@@ -56,6 +56,17 @@
       "target": "settings.json"
     },
     {
+      "id": "apd.sql-sign-in",
+      "app": "apd",
+      "kind": "setting",
+      "location": "settings.json",
+      "key": "SiteDatabaseSignIn",
+      "scope": "site",
+      "import": "never",
+      "target": "settings.json",
+      "note": "Account and user name of the site database connection when it is not the signed-in account. No password."
+    },
+    {
       "id": "apd.share-root",
       "app": "apd",
       "kind": "setting",
@@ -396,6 +407,17 @@
       "scope": "secret",
       "import": "never",
       "target": null
+    },
+    {
+      "id": "apd.sql-password",
+      "app": "apd",
+      "kind": "setting",
+      "location": "settings.json",
+      "key": "SiteDatabasePasswordsProtected",
+      "scope": "secret",
+      "import": "never",
+      "target": null,
+      "note": "Passwords of the site database accounts, DPAPI-protected for the Windows user, by site folder. Global file only."
     },
     {
       "id": "ps.site-fields",
