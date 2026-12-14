@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- List the site database account and its password in the site data manifest.
+
 ## [2026.12.12.0139] - 2026-12-12
 
 ## 12 of 13 components refreshed: error codes with their text
