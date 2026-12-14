@@ -1,10 +1,27 @@
 # Changelog
 
-## [Unreleased]
+## [2026.12.14.0140] - 2026-12-14
 
-### Changed
+## 12 of 13 components refreshed
 
+### Installer
+
+- Carry app-packager 2026.12.14.0186.
+- Carry collection-and-compliance-manager 2026.12.14.0039.
+- Carry collection-manager 2026.12.13.0044.
+- Carry deployment-helper 2026.12.13.0040.
+- Carry detection-tester 2026.12.14.0035.
+- Carry device-inspector 2026.12.14.0028.
+- Carry dp-content-manager 2026.12.13.0034.
+- Carry installer-analysis 2026.12.14.0040.
+- Carry maintenance-window-manager 2026.12.14.0034.
+- Carry pivots-and-scripts 2026.12.14.0027.
+- Carry site-hygiene 2026.12.14.0054.
+- Carry update-planner 2026.12.14.0024.
 - List the site database account and its password in the site data manifest.
+- App Packager and Site Hygiene take a separate account for the site database.
+- Deploy confirmations in Deployment Helper name the object and the collection.
+- Collection Manager shows new collections and query rules in the window.
 
 ## [2026.12.12.0139] - 2026-12-12
 
