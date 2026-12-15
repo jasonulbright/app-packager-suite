@@ -6,7 +6,7 @@
 .DESCRIPTION
     Read only. Uses the GitHub CLI (gh) and the GitHub API; it changes nothing.
 
-    For each of the twelve components it reads the latest published release
+    For each of the thirteen components it reads the latest published release
     (tag and publish time) and the version the latest published suite release
     carries. The carried version comes from, in this order:
       1. The suite-manifest.json release asset (written by release.yml since the
@@ -54,13 +54,13 @@ param(
     [switch]$Json
 )
 
-# The twelve component repositories the installer carries (the suite repository
-# itself is the thirteenth and is not compared). Tests/SuiteDrift.Tests.ps1 checks
+# The thirteen component repositories the installer carries (the suite repository
+# itself is the fourteenth and is not compared). Tests/SuiteDrift.Tests.ps1 checks
 # this list against the $Components table of tools/build-suite-installer.ps1.
 $script:SuiteComponentRepos = @(
     'app-packager', 'site-hygiene', 'collection-and-compliance-manager', 'collection-manager',
     'deployment-helper', 'detection-tester', 'dp-content-manager', 'installer-analysis',
-    'maintenance-window-manager', 'pivots-and-scripts', 'update-planner', 'device-inspector'
+    'maintenance-window-manager', 'pivots-and-scripts', 'update-planner', 'device-inspector', 'client-health'
 )
 
 function ConvertTo-SuiteVersion {

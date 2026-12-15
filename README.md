@@ -85,8 +85,11 @@ and `SuiteCommon`). Thirteen components ship:
 | Pivots and Scripts | `pivots-and-scripts\` | `start-pivotsandscripts.ps1` |
 | Update Planner | `update-planner\` | `start-updateplanner.ps1` |
 | Device Inspector | `device-inspector\` | `start-deviceinspector.ps1` |
+| Client Health | `client-health\` | `start-clienthealth.ps1` |
 
 Update Planner builds a wave plan for software update rollouts and can create the deployments behind an Enable actions switch. Device Inspector shows one device in read-only panels. The panels show the operating system and the client health from the device. They show the discovery data, the hardware inventory, the collections, the deployments and the required software updates from the site. Both read the site with the ConfigurationManager cmdlets and need the Configuration Manager console on the computer.
+
+Client Health checks and repairs the Configuration Manager client on one computer or on many computers over WinRM. It needs no Configuration Manager console.
 
 The component list lives in one table in
 `tools\build-suite-installer.ps1`. That table drives staging, the
@@ -121,7 +124,7 @@ What the installer does:
   `%LOCALAPPDATA%\AppPackagerSuite\update-check.json`. A plain checkout
   (no `suite-manifest.json`) never checks.
 - **Creates a start-menu group, "AppPackager Suite"**, with a shortcut
-  for each of the twelve tools and one for the launcher, which carries the
+  for each of the thirteen tools and one for the launcher, which carries the
   suite icon. Each shortcut runs
   `powershell.exe -NoProfile -ExecutionPolicy Bypass -File <entry>.ps1`,
   so the tools start regardless of the computer's execution policy without

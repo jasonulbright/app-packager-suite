@@ -93,6 +93,7 @@ $Components = @(
     [pscustomobject]@{ Folder = 'pivots-and-scripts';               Repo = 'pivots-and-scripts';                Entry = 'start-pivotsandscripts.ps1';     Shortcut = 'Pivots and Scripts';                VersionSource = 'Changelog'; VersionFile = 'CHANGELOG.md' }
     [pscustomobject]@{ Folder = 'update-planner';                   Repo = 'update-planner';                    Entry = 'start-updateplanner.ps1';        Shortcut = 'Update Planner';                    VersionSource = 'Changelog'; VersionFile = 'CHANGELOG.md' }
     [pscustomobject]@{ Folder = 'device-inspector';                 Repo = 'device-inspector';                  Entry = 'start-deviceinspector.ps1';      Shortcut = 'Device Inspector';                  VersionSource = 'Changelog'; VersionFile = 'CHANGELOG.md' }
+    [pscustomobject]@{ Folder = 'client-health';                    Repo = 'client-health';                     Entry = 'start-clienthealth.ps1';         Shortcut = 'Client Health';                     VersionSource = 'Changelog'; VersionFile = 'CHANGELOG.md' }
 )
 
 # Install-root subfolders that changed name. An upgrade moves the old folder,

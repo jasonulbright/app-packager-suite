@@ -13,7 +13,7 @@ BeforeDiscovery {
     $suiteRoot = Split-Path -Parent $PSScriptRoot
     $reposRoot = if ($env:SUITE_REPOS_ROOT) { $env:SUITE_REPOS_ROOT } else { Split-Path -Parent $suiteRoot }
     $repos = @(
-        'collection-and-compliance-manager', 'collection-manager', 'deployment-helper', 'detection-tester', 'device-inspector',
+        'client-health', 'collection-and-compliance-manager', 'collection-manager', 'deployment-helper', 'detection-tester', 'device-inspector',
         'dp-content-manager', 'installer-analysis', 'maintenance-window-manager', 'pivots-and-scripts', 'site-hygiene', 'update-planner'
     )
     # Guard name -> the file names that count. A repository may name its theme guard in either way.
@@ -33,8 +33,11 @@ BeforeDiscovery {
         'Lexicon'       = @('Lexicon.Guard.Tests.ps1')
         'ProcessRules'  = @('ProcessRules.Guard.Tests.ps1')
     }
+    # A guard that checks the guide images waits until the repository has its guide. Client Health gets its guide after its checks are added.
+    $pending = @{ 'client-health' = @('GuideImages', 'Readme.Images') }
     $script:MatrixCases = foreach ($repo in $repos) {
         foreach ($guard in $guards.Keys) {
+            if ($pending.ContainsKey($repo) -and ($pending[$repo] -contains $guard)) { continue }
             @{ Repo = $repo; Guard = $guard; Names = $guards[$guard]; TestsDir = (Join-Path (Join-Path $reposRoot $repo) 'Tests'); RepoDir = (Join-Path $reposRoot $repo) }
         }
     }
