@@ -1,12 +1,12 @@
 # Releasing AppPackager Suite
 
-A release ships two assets built from thirteen repositories: the signed `SuiteSetup-<version>.exe` installer and the `AppPackagerSuite-<version>.zip` module zip, plus `checksums.txt`. The installer is built and signed by `.github/workflows/release.yml`. Never publish an installer built on a workstation: it is unsigned.
+A release ships two assets built from fourteen repositories: the signed `SuiteSetup-<version>.exe` installer and the `AppPackagerSuite-<version>.zip` module zip, plus `checksums.txt`. The installer is built and signed by `.github/workflows/release.yml`. Never publish an installer built on a workstation: it is unsigned.
 
 This file is excluded from the module zip and the installer payload is built from the release tag.
 
 ## 1. Every component must already be released
 
-The installer carries twelve component repositories plus this repository. For each component, the latest GitHub release must be the commit you want to ship. The build refuses anything else.
+The installer carries thirteen component repositories plus this repository. For each component, the latest GitHub release must be the commit you want to ship. The build refuses anything else.
 
 Release a component first (its own procedure, for example `app-packager/RELEASING.md`) when it has commits or changes that belong in the suite.
 
@@ -43,7 +43,7 @@ The version is `YYYY.MM.DD.BBBB`: the release date, then a four-digit, zero-padd
    The repository x guard matrix (`Tests\RepoGuardMatrix.Tests.ps1`) reads the Tests folder of the 11 component repositories. Without them 165 of its tests skip. For a local or lab run, clone the 11 repositories beside the suite clone and set `SUITE_REQUIRE_REPOS=1`, as `.github/workflows/ci.yml` does. Then a missing repository fails its test and does not skip it:
 
    ```powershell
-   $repos = 'collection-and-compliance-manager', 'collection-manager', 'deployment-helper', 'detection-tester', 'device-inspector', 'dp-content-manager', 'installer-analysis', 'maintenance-window-manager', 'pivots-and-scripts', 'site-hygiene', 'update-planner'
+   $repos = 'client-health', 'collection-and-compliance-manager', 'collection-manager', 'deployment-helper', 'detection-tester', 'device-inspector', 'dp-content-manager', 'installer-analysis', 'maintenance-window-manager', 'pivots-and-scripts', 'site-hygiene', 'update-planner'
    $parent = Split-Path -Parent (Get-Location)   # run from the suite clone; the repositories go in its parent folder
    foreach ($repo in $repos) {
        git clone --quiet --depth 1 "https://github.com/jasonulbright/$repo.git" (Join-Path $parent $repo)
@@ -66,7 +66,7 @@ git push origin main v<version>
 
 ```bash
 gh workflow run release.yml -R jasonulbright/app-packager-suite --ref main \
-  -f tag=v<version> -f headline="<N> of 13 components refreshed"
+  -f tag=v<version> -f headline="<N> of 14 components refreshed"
 gh run watch -R jasonulbright/app-packager-suite $(gh run list -R jasonulbright/app-packager-suite --workflow release.yml -L 1 --json databaseId --jq '.[0].databaseId')
 ```
 

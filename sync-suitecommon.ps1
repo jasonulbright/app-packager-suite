@@ -36,7 +36,8 @@ if (-not $Consumer -or $Consumer.Count -eq 0) {
         (Join-Path $projectsRoot 'app-packager'),
         (Join-Path $projectsRoot 'pivots-and-scripts'),
         (Join-Path $projectsRoot 'update-planner'),
-        (Join-Path $projectsRoot 'device-inspector')
+        (Join-Path $projectsRoot 'device-inspector'),
+        (Join-Path $projectsRoot 'client-health')
     )
 }
 

@@ -38,7 +38,7 @@ $ErrorActionPreference = 'Stop'
 . $CredentialScript
 $dest = 'C:\Temp\fc-' + (Split-Path $Worktree -Leaf)
 $repoDest = $dest + '.repos'
-$repos = 'collection-and-compliance-manager', 'collection-manager', 'deployment-helper', 'detection-tester', 'device-inspector', 'dp-content-manager', 'installer-analysis', 'maintenance-window-manager', 'pivots-and-scripts', 'site-hygiene', 'update-planner'
+$repos = 'client-health', 'collection-and-compliance-manager', 'collection-manager', 'deployment-helper', 'detection-tester', 'device-inspector', 'dp-content-manager', 'installer-analysis', 'maintenance-window-manager', 'pivots-and-scripts', 'site-hygiene', 'update-planner'
 # The command runs in a job object on the lab computer (tools\ProcessJob.ps1). The job ends what the command started and nothing else:
 # at the end of the run, at the time limit, and when the remote session ends. No process is found through a parent id, a name or a
 # command line.

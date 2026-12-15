@@ -52,6 +52,7 @@ $script:ToolRegistry = @(
     @{ Folder = 'pivots-and-scripts';                Name = 'Pivots and Scripts';      Script = 'start-pivotsandscripts.ps1' }
     @{ Folder = 'update-planner';                    Name = 'Update Planner';          Script = 'start-updateplanner.ps1' }
     @{ Folder = 'device-inspector';                  Name = 'Device Inspector';        Script = 'start-deviceinspector.ps1' }
+    @{ Folder = 'client-health';                     Name = 'Client Health';           Script = 'start-clienthealth.ps1' }
 )
 
 function Get-SuiteToolsRoot {

@@ -36,7 +36,7 @@ if (-not $Consumer -or $Consumer.Count -eq 0) {
     $projectsRoot = Split-Path -Parent $PSScriptRoot
     $Consumer = @(
         'dp-content-manager', 'collection-manager', 'site-hygiene', 'deployment-helper', 'detection-tester', 'installer-analysis',
-        'maintenance-window-manager', 'collection-and-compliance-manager', 'app-packager', 'pivots-and-scripts', 'update-planner', 'device-inspector'
+        'maintenance-window-manager', 'collection-and-compliance-manager', 'app-packager', 'pivots-and-scripts', 'update-planner', 'device-inspector', 'client-health'
     ) | ForEach-Object { Join-Path $projectsRoot $_ }
 }
 

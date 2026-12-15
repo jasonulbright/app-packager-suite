@@ -41,7 +41,7 @@ $registry = @(
     @('app-packager', 'start-apppackager.ps1'), @('dp-content-manager', 'start-dpcontentmgr.ps1'), @('collection-manager', 'start-collectionmanager.ps1'),
     @('deployment-helper', 'start-deploymenthelper.ps1'), @('detection-tester', 'start-detectiontester.ps1'), @('installer-analysis', 'start-installeranalysis.ps1'),
     @('maintenance-window-manager', 'start-maintenancewindowmgr.ps1'), @('collection-and-compliance-manager', 'start-ccm.ps1'), @('site-hygiene', 'start-sitehygiene.ps1'),
-    @('pivots-and-scripts', 'start-pivotsandscripts.ps1'), @('update-planner', 'start-updateplanner.ps1'), @('device-inspector', 'start-deviceinspector.ps1'))
+    @('pivots-and-scripts', 'start-pivotsandscripts.ps1'), @('update-planner', 'start-updateplanner.ps1'), @('device-inspector', 'start-deviceinspector.ps1'), @('client-health', 'start-clienthealth.ps1'))
 foreach ($t in $registry) {
     $d = Join-Path $tools $t[0]
     [void](New-Item -ItemType Directory -Path $d -Force)
