@@ -1,5 +1,13 @@
 # Changelog
 
+## [2026.12.15.0142] - 2026-12-15
+
+## 1 of 14 components refreshed
+
+### Installer
+
+- Carry client-health 2026.12.15.0002. The other thirteen components are unchanged.
+
 ## [2026.12.15.0141] - 2026-12-15
 
 ## Client Health joins the suite
