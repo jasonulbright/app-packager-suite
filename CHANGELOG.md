@@ -1,5 +1,13 @@
 # Changelog
 
+## [2026.12.15.0144] - 2026-12-15
+
+## 1 of 14 components refreshed
+
+### Installer
+
+- Carry app-packager 2026.12.15.0187. App Installer stages without api.github.com. The other thirteen components are unchanged.
+
 ## [2026.12.15.0143] - 2026-12-15
 
 ## 1 of 14 components refreshed
