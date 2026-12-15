@@ -1,5 +1,13 @@
 # Changelog
 
+## [2026.12.15.0143] - 2026-12-15
+
+## 1 of 14 components refreshed
+
+### Installer
+
+- Carry client-health 2026.12.15.0003. It starts again: the two earlier releases did not start. The other thirteen components are unchanged.
+
 ## [2026.12.15.0142] - 2026-12-15
 
 ## 1 of 14 components refreshed
