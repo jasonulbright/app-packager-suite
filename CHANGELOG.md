@@ -1,5 +1,13 @@
 # Changelog
 
+## [2026.12.15.0145] - 2026-12-15
+
+## 1 of 14 components refreshed
+
+### Installer
+
+- Carry client-health 2026.12.15.0004. It has six new checks. The other thirteen components are unchanged.
+
 ## [2026.12.15.0144] - 2026-12-15
 
 ## 1 of 14 components refreshed
