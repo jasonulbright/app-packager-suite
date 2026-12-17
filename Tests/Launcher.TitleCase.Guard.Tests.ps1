@@ -112,6 +112,10 @@ Describe 'Title Case of the shared dialogs' {
         $titles | Should -Contain 'Pick Collection'
         @($titles | Where-Object { -not (Test-TitleCase $_) }) | Should -BeNullOrEmpty
     }
+
+    It 'has Title Case in the accessibility name of the footer site text' {
+        [IO.File]::ReadAllText($script:LibraryPath) | Should -Match "SetName\(\`$site, 'Site Connection'\)"
+    }
 }
 
 Describe 'Title Case of the installer pages' {
