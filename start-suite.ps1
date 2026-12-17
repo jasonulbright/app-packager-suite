@@ -231,7 +231,7 @@ $mainXaml = @'
                 <Button x:Name="btnUpdateNow" DockPanel.Dock="Right" Content="Update" MinWidth="90" Height="28" Margin="8,0,0,0"
                         Style="{DynamicResource MahApps.Styles.Button.Square.Accent}" Controls:ControlsHelper.ContentCharacterCasing="Normal"
                         ToolTip="Download the signed installer, check it, close the launcher and install the update."/>
-                <Button x:Name="btnReleaseNotes" DockPanel.Dock="Right" ToolTip="Open the release notes of the new suite version in the web browser." Content="Release notes" MinWidth="110" Height="28" Margin="8,0,0,0"
+                <Button x:Name="btnReleaseNotes" DockPanel.Dock="Right" ToolTip="Open the release notes of the new suite version in the web browser." Content="Release Notes" MinWidth="110" Height="28" Margin="8,0,0,0"
                         Style="{DynamicResource MahApps.Styles.Button.Square}" Controls:ControlsHelper.ContentCharacterCasing="Normal"/>
                 <TextBlock x:Name="txtUpdate" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"/>
             </DockPanel>
@@ -243,7 +243,7 @@ $mainXaml = @'
 
         <Border Grid.Row="3" Padding="14,6,14,6" Background="{DynamicResource MahApps.Brushes.Gray10}">
             <DockPanel>
-                <Button x:Name="btnCheckUpdates" DockPanel.Dock="Right" ToolTip="Check whether a newer suite version is available." Content="Check for updates" Height="24" Padding="8,0" Margin="12,0,0,0"
+                <Button x:Name="btnCheckUpdates" DockPanel.Dock="Right" ToolTip="Check whether a newer suite version is available." Content="Check for Updates" Height="24" Padding="8,0" Margin="12,0,0,0"
                         Style="{DynamicResource MahApps.Styles.Button.Square}" Controls:ControlsHelper.ContentCharacterCasing="Normal"/>
                 <TextBlock x:Name="txtStatus" Text="Ready." VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
             </DockPanel>
@@ -360,7 +360,7 @@ $btnSaveProfile.Add_Click({
         return
     }
     Set-SuiteStatus $result.Message
-    [void](Show-ThemedMessage -Owner $window -Title 'Connection profile not saved' -Message $result.Message -Buttons OK -Icon Error)
+    [void](Show-ThemedMessage -Owner $window -Title 'Connection Profile Not Saved' -Message $result.Message -Buttons OK -Icon Error)
 })
 
 $toggleTheme.Add_Toggled({
@@ -375,7 +375,7 @@ $toggleTheme.Add_Toggled({
     Update-TitleBarBrushes
     if (-not $result.Saved) {
         Set-SuiteStatus ($result.Message + ' The theme applies to this session only.')
-        [void](Show-ThemedMessage -Owner $window -Title 'Theme choice not saved' -Message $result.Message -Buttons OK -Icon Error)
+        [void](Show-ThemedMessage -Owner $window -Title 'Theme Choice Not Saved' -Message $result.Message -Buttons OK -Icon Error)
     }
 })
 
@@ -469,7 +469,7 @@ $btnUpdateNow.Add_Click({
     }
     catch {
         Set-SuiteStatus ('Update failed: {0}' -f $_.Exception.Message)
-        [void](Show-ThemedMessage -Owner $window -Title 'Update failed' -Message $_.Exception.Message -Buttons OK -Icon Error)
+        [void](Show-ThemedMessage -Owner $window -Title 'Update Failed' -Message $_.Exception.Message -Buttons OK -Icon Error)
     }
     finally {
         $window.Cursor = $null

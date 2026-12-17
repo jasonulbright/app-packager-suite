@@ -130,7 +130,7 @@ FunctionEnd
 
 ; Page after the confirm page: one check box, off by default.
 Function un.DataPageShow
-  !insertmacro MUI_HEADER_TEXT "Your data" "Choose what happens to your settings, logs, reports and history."
+  !insertmacro MUI_HEADER_TEXT "Your Data" "Choose what happens to your settings, logs, reports and history."
   nsDialogs::Create 1018
   Pop $0
   ${If} $0 == error
@@ -138,7 +138,7 @@ Function un.DataPageShow
   ${EndIf}
   ${NSD_CreateLabel} 0 0 100% 54u "Uninstall removes the program files. Your settings, logs, reports and history stay in the suite folders under $INSTDIR. Folders that other tools share are never removed. The last page lists what stays and where."
   Pop $0
-  ${NSD_CreateCheckbox} 0 62u 100% 12u "Also delete my data in the suite folders (cannot be undone)"
+  ${NSD_CreateCheckbox} 0 62u 100% 12u "Also Delete My Data in the Suite Folders (Cannot Be Undone)"
   Pop $RemoveCheck
   ${NSD_SetState} $RemoveCheck ${BST_UNCHECKED}
   nsDialogs::Show
@@ -160,7 +160,7 @@ Section "Uninstall"
   !insertmacro SUITE_UNINSTALL_FILES
   Delete "$INSTDIR\suite-manifest.json"
 
-  ; Only the "Also delete my data" check box (never set by /S) removes the
+  ; Only the "Also Delete My Data" check box (never set by /S) removes the
   ; suite folders that hold user state.
   StrCmp $RemoveData ${BST_CHECKED} remove_data keep_data
   remove_data:

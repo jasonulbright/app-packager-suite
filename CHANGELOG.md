@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Write the buttons, the dialog titles and the uninstaller check box in Title Case: Release Notes, Check for Updates, Connection Profile Not Saved, Theme Choice Not Saved, Update Failed, Your Data and Also Delete My Data in the Suite Folders. Saved settings do not change.
+
 ## [2026.12.15.0145] - 2026-12-15
 
 ## 1 of 14 components refreshed
