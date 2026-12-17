@@ -60,7 +60,7 @@ keeps its site until you restart it, and its footer says when the
 launcher uses another site. The first start of a tool after an update
 copies its old site data into the site folder and keeps the old files.
 The layout is in `docs/reference/site-data-contract.md`. The footer
-shows the status text and the Check for updates button; a long status
+shows the status text and the Check for Updates button; a long status
 text ends in an ellipsis, and its tooltip shows the whole text. The
 launcher embeds no tools and hosts no plugins.
 
@@ -113,7 +113,7 @@ What the installer does:
   Add/Remove Programs entry is written under `HKCU`. Nothing touches
   `Program Files`, the HKLM registry hive, or another user's profile.
 - **Checks for a newer suite release** once a day. The launcher shows an
-  Update banner with Release notes and Update buttons; Update downloads
+  Update banner with Release Notes and Update buttons; Update downloads
   the signed installer from the release, verifies its SHA-256 against
   `checksums.txt` and its Authenticode signature, closes the launcher,
   runs the setup silently and reopens the launcher. Every tool shows a
@@ -182,8 +182,8 @@ install stay in place, and folders holding them survive. A component folder
 disappears entirely only when it holds nothing of yours. An untouched default
 template is deleted. The last page of the uninstaller lists the folders that
 stay and where they are, including the folders under `%LOCALAPPDATA%` that
-suite tools share with other tools. A check box, "Also delete my data in the
-suite folders", is off by default. It removes the component folders under the
+suite tools share with other tools. A check box, "Also Delete My Data in the
+Suite Folders", is off by default. It removes the component folders under the
 install root and nothing else. A silent uninstall (`/S`) never shows the
 page and never deletes data.
 

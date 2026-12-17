@@ -103,13 +103,13 @@ Describe 'Launcher footer' {
         $script:Text | Should -Not -Match 'txtFooterSite'
     }
 
-    It 'keeps the status text and the Check for updates button in the footer, with a 12 pixel gap and an ellipsis' {
+    It 'keeps the status text and the Check for Updates button in the footer, with a 12 pixel gap and an ellipsis' {
         $xml = Get-LauncherXaml -Text $script:Text
         $status = $xml.SelectSingleNode("//*[@*[local-name()='Name' and .='txtStatus']]")
         $status.GetAttribute('Text') | Should -Be 'Ready.'
         $status.GetAttribute('TextTrimming') | Should -Be 'CharacterEllipsis'
         $button = $xml.SelectSingleNode("//*[@*[local-name()='Name' and .='btnCheckUpdates']]")
-        $button.GetAttribute('Content') | Should -Be 'Check for updates'
+        $button.GetAttribute('Content') | Should -Be 'Check for Updates'
         $button.GetAttribute('DockPanel.Dock') | Should -Be 'Right'
         [double](($button.GetAttribute('Margin') -split ',')[0]) | Should -BeGreaterOrEqual 12
         $button.ParentNode | Should -Be $status.ParentNode
