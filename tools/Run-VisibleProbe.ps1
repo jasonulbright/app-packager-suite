@@ -3,7 +3,8 @@
     Runs a command from a copied repo in the interactive labadmin session (session 2) of CLIENT01, so that the windows show on screen.
 
 .DESCRIPTION
-    The default way to run a window test, probe, smoke script or capture. It copies the repo to C:\guide\visible-<folder>,
+    The default way to run a window test, probe, smoke script or capture. It copies the repo to C:\guide\runs\<folder>-<yyyyMMdd-HHmmss>\app,
+    keeps the harness files (wrapper, launcher, log, output, ledger) in the sibling folder ...\run, never in the copied tree,
     registers a scheduled task for the logged-on lab user (interactive logon), runs the command with
     SUITE_ALLOW_WINDOW_TESTS=1 and SUITE_VISIBLE_WINDOWS=1 (windows at 80,80 instead of -32000), and returns the output.
     It never signs out, locks, disconnects or reboots the session. Run one visible job at a time.
@@ -55,7 +56,11 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'LabHarness.Common.ps1')
 $harnessText = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'LabHarness.Common.ps1') -Raw
 $leaf = Split-Path $Worktree -Leaf
-$dest = "C:\guide\visible-$leaf"
+# The run folder holds two siblings: app (the copied tree, what the tests see) and run (every file of the harness: wrapper, launcher, log,
+# output, ledger). A test that reads every file of the tree (the whole-tree guards) must never meet a harness file.
+$runRoot = 'C:\guide\runs\{0}-{1}' -f $leaf, (Get-Date -Format 'yyyyMMdd-HHmmss')
+$dest = "$runRoot\app"
+$ctl = "$runRoot\run"
 $task = "VisibleProbe-$leaf"
 # Ends the run of a run folder on the lab computer (Stop-LabRun of the library): through the job of the run, never through parent ids.
 $endRun = { param($lib, $d) . ([scriptblock]::Create($lib)); Stop-LabRun -Dir $d }
@@ -132,19 +137,28 @@ try {
             foreach ($l in @(Get-LedgerPath -Root 'C:\guide')) { Stop-LedgerProcess -Ledger $l | ForEach-Object { $l + ' -> ' + $_ } }
         } -ArgumentList $harnessText)
     if ($swept.Count) { $note = 'SWEEP: ended processes of earlier runs by ledger: ' + ($swept -join '; '); $lockNotes += $note; Write-Warning $note }
-    $null = Invoke-Command $s -ScriptBlock $endRun -ArgumentList $harnessText, $dest
-    Invoke-Command $s { param($d) Start-Sleep 1; if (Test-Path $d) { Remove-Item $d -Recurse -Force }; New-Item -ItemType Directory $d -Force | Out-Null } -ArgumentList $dest
+    # A run that died before its cleanup leaves its run folder. Remove only folders of this harness (they hold run\.pids and run\.done, so the run ended)
+    # that are older than one day. A folder of another tool (Run-InSession.ps1) has no run\.done and is never touched.
+    $null = Invoke-Command $s {
+        $cut = (Get-Date).AddDays(-1)
+        foreach ($f in @(Get-ChildItem -LiteralPath 'C:\guide\runs' -Directory -ErrorAction SilentlyContinue)) {
+            if ($f.LastWriteTime -lt $cut -and (Test-Path -LiteralPath (Join-Path $f.FullName 'run\.pids')) -and (Test-Path -LiteralPath (Join-Path $f.FullName 'run\.done'))) { Remove-Item -LiteralPath $f.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+    }
+    $null = Invoke-Command $s -ScriptBlock $endRun -ArgumentList $harnessText, $ctl
+    Invoke-Command $s { param($r, $a, $c) Start-Sleep 1; if (Test-Path $r) { Remove-Item $r -Recurse -Force }; New-Item -ItemType Directory $a, $c -Force | Out-Null } -ArgumentList $runRoot, $dest, $ctl
     foreach ($i in Get-ChildItem -LiteralPath $Worktree -Force | Where-Object { $_.Name -ne '.git' }) { Copy-Item -LiteralPath $i.FullName -Destination "$dest\$($i.Name)" -ToSession $s -Recurse -Force }
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'LabHarness.Common.ps1') -Destination "$dest\.harness.ps1" -ToSession $s -Force
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ProcessJob.ps1') -Destination "$dest\.job.ps1" -ToSession $s -Force
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'LabHarness.Common.ps1') -Destination "$ctl\.harness.ps1" -ToSession $s -Force
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ProcessJob.ps1') -Destination "$ctl\.job.ps1" -ToSession $s -Force
     # The wrapper runs in the interactive session. Order: lock is held, snapshot, preflight (no stray app window), command, snapshot, close what is left.
     $wrapTemplate = @'
 $d = '{DIR}'
-. "$d\.harness.ps1"
+$c = '{CTL}'
+. "$c\.harness.ps1"
 Set-Location $d
 $env:SUITE_ALLOW_WINDOW_TESTS = '1'
 $env:SUITE_VISIBLE_WINDOWS = '1'
-$out = "$d\.out.txt"
+$out = "$c\.out.txt"
 New-Item -ItemType File -Force $out | Out-Null
 try {
     $null = Write-RunSnapshot -Phase 'start' -Run '{RUN}' -Path $out
@@ -170,23 +184,24 @@ finally {
     } catch { $_ | Out-String | Add-Content -LiteralPath $out }
 }
 '@
-    $wrapText = $wrapTemplate.Replace('{DIR}', $dest).Replace('{RUN}', $leaf).Replace('{CLOSE}', $(if ($CloseStrayWindows) { '$true' } else { '$false' })).Replace('{CMD}', $ProbeArgs)
+    $wrapText = $wrapTemplate.Replace('{DIR}', $dest).Replace('{CTL}', $ctl).Replace('{RUN}', $leaf).Replace('{CLOSE}', $(if ($CloseStrayWindows) { '$true' } else { '$false' })).Replace('{CMD}', $ProbeArgs)
     # The launcher is what the scheduled task starts. It owns the job object of the run: the wrapper starts suspended, joins the job and
     # then runs, so everything the run starts is a member. The launcher is also the remote watchdog: it runs on the lab computer, so a dead
     # or hung runner on the dev PC cannot leave the run unwatched. It ends a run through the job only. When the launcher itself ends in any
     # way (also by Stop-ScheduledTask), its job closes and Windows ends the members.
     $launchTemplate = @'
 $d = '{DIR}'
-$out = "$d\.out.txt"
+$c = '{CTL}'
+$out = "$c\.out.txt"
 $run = $null
 $result = $null
 $problem = $null
 try {
-    . "$d\.job.ps1"
-    Add-Content -LiteralPath "$d\.pids" ('{0}|{1}' -f $PID, (Get-Process -Id $PID).StartTime.Ticks)
+    . "$c\.job.ps1"
+    Add-Content -LiteralPath "$c\.pids" ('{0}|{1}' -f $PID, (Get-Process -Id $PID).StartTime.Ticks)
     Set-Location $d
-    $run = Start-JobProcess -FilePath "$PSHOME\powershell.exe" -ArgumentList '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-STA', '-File', "`"$d\.wrap.ps1`"" -StandardOutput "$d\.wrap.log" -StandardError "$d\.wrap.log"
-    $result = Wait-JobRun -Run $run -Minutes {MIN} -QuietMinutes {QUIET} -OutputFile $out -StopFile "$d\.stop"
+    $run = Start-JobProcess -FilePath "$PSHOME\powershell.exe" -ArgumentList '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-STA', '-File', "`"$c\.wrap.ps1`"" -StandardOutput "$c\.wrap.log" -StandardError "$c\.wrap.log"
+    $result = Wait-JobRun -Run $run -Minutes {MIN} -QuietMinutes {QUIET} -OutputFile $out -StopFile "$c\.stop"
 }
 catch { $problem = $_ | Out-String }
 finally {
@@ -196,23 +211,23 @@ finally {
     if ($problem) { $line = 'FAIL: remote watchdog: the launcher failed: ' + $problem }
     elseif ($result.Reason -eq 'time') { $line = 'FAIL: remote watchdog: the run did not finish in {MIN} minutes; the run was ended.' }
     elseif ($result.Reason -eq 'quiet') { $line = 'FAIL: remote watchdog: no output for {QUIET} minutes; the run was ended.' }
-    elseif ($result.Reason -eq 'exit' -and -not (Select-String -LiteralPath $out -Pattern '^EXIT=' -Quiet -ErrorAction SilentlyContinue)) { $line = 'FAIL: remote watchdog: the wrapper ended without a result. ' + (Get-Content -LiteralPath "$d\.wrap.log" -Raw -ErrorAction SilentlyContinue) }
+    elseif ($result.Reason -eq 'exit' -and -not (Select-String -LiteralPath $out -Pattern '^EXIT=' -Quiet -ErrorAction SilentlyContinue)) { $line = 'FAIL: remote watchdog: the wrapper ended without a result. ' + (Get-Content -LiteralPath "$c\.wrap.log" -Raw -ErrorAction SilentlyContinue) }
     if ($line) { Add-Content -LiteralPath $out -Value $line -Encoding Ascii }
-    if ($result -and $result.Stray.Count) { Set-Content -LiteralPath "$d\.stray" -Value $result.Stray -Encoding Ascii }
-    Set-Content -LiteralPath "$d\.done" -Value 'done' -Encoding Ascii
+    if ($result -and $result.Stray.Count) { Set-Content -LiteralPath "$c\.stray" -Value $result.Stray -Encoding Ascii }
+    Set-Content -LiteralPath "$c\.done" -Value 'done' -Encoding Ascii
 }
 '@
-    $launchText = $launchTemplate.Replace('{DIR}', $dest).Replace('{MIN}', [string]$Minutes).Replace('{QUIET}', [string]$QuietMinutes)
+    $launchText = $launchTemplate.Replace('{DIR}', $dest).Replace('{CTL}', $ctl).Replace('{MIN}', [string]$Minutes).Replace('{QUIET}', [string]$QuietMinutes)
     Invoke-Command $s {
-        param($d, $wrap, $user, $task, $launch)
-        # Both scripts are PowerShell files: plain ASCII, no BOM.
-        Set-Content -LiteralPath "$d\.launch.ps1" -Value $launch -Encoding Ascii
-        Set-Content -LiteralPath "$d\.wrap.ps1" -Value $wrap -Encoding Ascii
-        $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$d\.launch.ps1`""
+        param($c, $wrap, $user, $task, $launch)
+        # Both scripts are PowerShell files: plain ASCII, no BOM. They stay in the run folder, outside the copied tree.
+        Set-Content -LiteralPath "$c\.launch.ps1" -Value $launch -Encoding Ascii
+        Set-Content -LiteralPath "$c\.wrap.ps1" -Value $wrap -Encoding Ascii
+        $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$c\.launch.ps1`""
         $pr = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
         Register-ScheduledTask -TaskName $task -Action $act -Principal $pr -Force | Out-Null
         Start-ScheduledTask $task
-    } -ArgumentList $dest, $wrapText, $LogonUser, $task, $launchText
+    } -ArgumentList $ctl, $wrapText, $LogonUser, $task, $launchText
     # Wait for the run. It ends as a failure after $Minutes in total, or after $QuietMinutes without a new line of output.
     $end = (Get-Date).AddMinutes($Minutes)
     $lastLength = -1
@@ -220,7 +235,7 @@ finally {
     $failure = $null
     do {
         Start-Sleep 5
-        $state = Invoke-Command $s { param($d) [pscustomobject]@{ Done = (Test-Path "$d\.done"); Length = $(if (Test-Path "$d\.out.txt") { (Get-Item "$d\.out.txt").Length } else { 0 }) } } -ArgumentList $dest
+        $state = Invoke-Command $s { param($c) [pscustomobject]@{ Done = (Test-Path "$c\.done"); Length = $(if (Test-Path "$c\.out.txt") { (Get-Item "$c\.out.txt").Length } else { 0 }) } } -ArgumentList $ctl
         $done = $state.Done
         Invoke-Command $s { param($path) $i = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue; if ($i) { $i.LastWriteTime = Get-Date } } -ArgumentList $lockPath
         if ($state.Length -ne $lastLength) { $lastLength = $state.Length; $lastGrowth = Get-Date }
@@ -229,12 +244,12 @@ finally {
     if (-not $done -and -not $failure) { $failure = "FAIL: the run did not finish in $Minutes minutes and was ended." }
     if ($failure) {
         # End only the run of this copy, through its job. The labadmin session itself stays untouched.
-        $null = Invoke-Command $s -ScriptBlock $endRun -ArgumentList $harnessText, $dest
+        $null = Invoke-Command $s -ScriptBlock $endRun -ArgumentList $harnessText, $ctl
     }
-    $text = Invoke-Command $s { param($d) if (Test-Path "$d\.out.txt") { Get-Content "$d\.out.txt" -Raw } } -ArgumentList $dest
+    $text = Invoke-Command $s { param($c) if (Test-Path "$c\.out.txt") { Get-Content "$c\.out.txt" -Raw } } -ArgumentList $ctl
     # A run that leaves a window or process behind fails: a member of the job that still ran after the wrapper ended is stray. The
     # launcher listed it and ended it with the job.
-    $stray = @(Invoke-Command $s { param($d) if (Test-Path "$d\.stray") { Get-Content "$d\.stray" } } -ArgumentList $dest)
+    $stray = @(Invoke-Command $s { param($c) if (Test-Path "$c\.stray") { Get-Content "$c\.stray" } } -ArgumentList $ctl)
     if ($stray.Count -and -not $failure) { $failure = "FAIL: the run left $($stray.Count) stray process(es) with windows on $Target (ended): " + ($stray -join ' ; ') }
     # The preflight refused to start the run: a stray app window was open. The run output holds the list.
     if (-not $failure -and $text -match '(?m)^FAIL: (preflight|remote watchdog)') { $failure = ($text -split "`r?`n" | Where-Object { $_ -like 'FAIL: preflight*' -or $_ -like 'FAIL: remote watchdog*' } | Select-Object -First 1) }
@@ -250,9 +265,9 @@ finally {
     # of the same name may belong to the run that holds the lock (two runs from folders of one name share the name).
     # Order: end the run through its job (also when the runner was interrupted), stop the task, remove task and folder, release the lock.
     if ($haveLock) {
-        try { $null = Invoke-Command $s -ScriptBlock $endRun -ArgumentList $harnessText, $dest } catch { Write-Warning "Ending the run failed: $($_.Exception.Message)" }
+        try { $null = Invoke-Command $s -ScriptBlock $endRun -ArgumentList $harnessText, $ctl } catch { Write-Warning "Ending the run failed: $($_.Exception.Message)" }
         try { Invoke-Command $s { param($task) Stop-ScheduledTask $task -ErrorAction SilentlyContinue } -ArgumentList $task } catch { Write-Warning "Stopping the task failed: $($_.Exception.Message)" }
-        try { Invoke-Command $s { param($d, $task) Unregister-ScheduledTask $task -Confirm:$false -ErrorAction SilentlyContinue; Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue } -ArgumentList $dest, $task } catch { Write-Warning "Cleanup of $dest failed: $($_.Exception.Message)" }
+        try { Invoke-Command $s { param($d, $task) Unregister-ScheduledTask $task -Confirm:$false -ErrorAction SilentlyContinue; Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue } -ArgumentList $runRoot, $task } catch { Write-Warning "Cleanup of $runRoot failed: $($_.Exception.Message)" }
         # The lock goes only when this run took it and the file still holds this run's text.
         try { Invoke-Command $s { param($path, $token) if ((Test-Path -LiteralPath $path) -and (([string](Get-Content -LiteralPath $path -Raw -ErrorAction SilentlyContinue)).Trim() -eq $token)) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue } } -ArgumentList $lockPath, $lockToken } catch { Write-Warning "Releasing the lab lock failed: $($_.Exception.Message)" }
     }
