@@ -186,4 +186,22 @@ Describe 'Run-VisibleProbe run folder layout (Q-233)' {
         $script:Text | Should -Not -Match '-ArgumentList \$harnessText, \$dest'
         $script:Text | Should -Match '-ArgumentList \$runRoot, \$task'
     }
+
+    It 'writes no dot file under the folder of the tree in either template, once the folders are filled in' {
+        $text = $script:Text -replace "`r`n", "`n"
+        foreach ($name in 'wrapTemplate', 'launchTemplate') {
+            $m = [regex]::Match($text, "(?s)\`$$name = @'`n(?<body>.*?)`n'@")
+            $m.Success | Should -BeTrue
+            $body = $m.Groups['body'].Value
+            # The variables $d (tree) and $c (run folder) are set from {DIR} and {CTL}. A dot file is built from $c only.
+            $body | Should -Match "\`$d = '\{DIR\}'"
+            $body | Should -Match "\`$c = '\{CTL\}'"
+            @([regex]::Matches($body, '\$d\\\.')).Count | Should -Be 0
+        }
+    }
+
+    It 'removes only ended folders of this harness that are older than one day' {
+        $script:Text | Should -Match 'AddDays\(-1\)'
+        $script:Text | Should -Match "run\\\.done"
+    }
 }

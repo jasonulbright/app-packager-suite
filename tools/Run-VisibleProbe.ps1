@@ -137,6 +137,14 @@ try {
             foreach ($l in @(Get-LedgerPath -Root 'C:\guide')) { Stop-LedgerProcess -Ledger $l | ForEach-Object { $l + ' -> ' + $_ } }
         } -ArgumentList $harnessText)
     if ($swept.Count) { $note = 'SWEEP: ended processes of earlier runs by ledger: ' + ($swept -join '; '); $lockNotes += $note; Write-Warning $note }
+    # A run that died before its cleanup leaves its run folder. Remove only folders of this harness (they hold run\.pids and run\.done, so the run ended)
+    # that are older than one day. A folder of another tool (Run-InSession.ps1) has no run\.done and is never touched.
+    $null = Invoke-Command $s {
+        $cut = (Get-Date).AddDays(-1)
+        foreach ($f in @(Get-ChildItem -LiteralPath 'C:\guide\runs' -Directory -ErrorAction SilentlyContinue)) {
+            if ($f.LastWriteTime -lt $cut -and (Test-Path -LiteralPath (Join-Path $f.FullName 'run\.pids')) -and (Test-Path -LiteralPath (Join-Path $f.FullName 'run\.done'))) { Remove-Item -LiteralPath $f.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+    }
     $null = Invoke-Command $s -ScriptBlock $endRun -ArgumentList $harnessText, $ctl
     Invoke-Command $s { param($r, $a, $c) Start-Sleep 1; if (Test-Path $r) { Remove-Item $r -Recurse -Force }; New-Item -ItemType Directory $a, $c -Force | Out-Null } -ArgumentList $runRoot, $dest, $ctl
     foreach ($i in Get-ChildItem -LiteralPath $Worktree -Force | Where-Object { $_.Name -ne '.git' }) { Copy-Item -LiteralPath $i.FullName -Destination "$dest\$($i.Name)" -ToSession $s -Recurse -Force }
