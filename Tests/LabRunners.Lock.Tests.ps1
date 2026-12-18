@@ -60,7 +60,7 @@ Describe 'Run-VisibleProbe lab lock' {
 
 Describe 'Run-VisibleProbe remote watchdog' {
     It 'starts the command through a launcher on the lab computer, so a dead runner cannot leave a run unwatched' {
-        $script:Text | Should -Match '-File `"\$d\\\.launch\.ps1`"'
+        $script:Text | Should -Match '-File `"\$c\\\.launch\.ps1`"'
         $script:Text | Should -Match 'Wait-JobRun -Run \$run -Minutes \{MIN\} -QuietMinutes \{QUIET\}'
         $script:Text.Contains('remote watchdog') | Should -BeTrue
     }
@@ -70,7 +70,7 @@ Describe 'Run-VisibleProbe remote watchdog' {
         $script:Text.Contains('no output for {QUIET} minutes') | Should -BeTrue
         $launch = $script:Text.IndexOf('$launchTemplate = @')
         $stop = $script:Text.IndexOf('Stop-JobProcess -Run $run', $launch)
-        $done = $script:Text.IndexOf('Set-Content -LiteralPath "$d\.done"', $launch)
+        $done = $script:Text.IndexOf('Set-Content -LiteralPath "$c\.done"', $launch)
         $stop | Should -BeGreaterThan $launch
         $done | Should -BeGreaterThan $stop
     }
@@ -83,7 +83,7 @@ Describe 'Run-VisibleProbe remote watchdog' {
 Describe 'Run-VisibleProbe stray check' {
     It 'takes the stray list from the job of the run, so the launcher itself is never counted' {
         $script:Text | Should -Match '\$result\.Stray'
-        $script:Text.Contains('$d\.stray') | Should -BeTrue
+        $script:Text.Contains('$c\.stray') | Should -BeTrue
     }
 }
 
@@ -160,5 +160,30 @@ Describe 'Run-VisibleProbe hardening (Q-118)' {
         $t.IndexOf('$endRun') | Should -BeLessThan $t.IndexOf('Releasing the lab lock')
         $t.IndexOf('Stop-ScheduledTask') | Should -BeGreaterThan 0
         $t.IndexOf('Unregister-ScheduledTask') | Should -BeLessThan $t.IndexOf('Releasing the lab lock')
+    }
+}
+
+Describe 'Run-VisibleProbe run folder layout (Q-233)' {
+    It 'copies the repo to the app folder of a run folder under C:\guide\runs and keeps the harness files in the run folder beside it' {
+        $script:Text | Should -Match ([regex]::Escape('C:\guide\runs\{0}-{1}'))
+        $script:Text | Should -Match ([regex]::Escape('$dest = "$runRoot\app"'))
+        $script:Text | Should -Match ([regex]::Escape('$ctl = "$runRoot\run"'))
+    }
+
+    It 'writes no harness file into the copied tree' {
+        # Every file name of the harness is built from the run folder ($c in the scripts of the run, $ctl here), never from the folder of the tree ($d, $dest).
+        $names = '\.wrap\.log', '\.wrap\.ps1', '\.launch\.ps1', '\.out\.txt', '\.harness\.ps1', '\.job\.ps1', '\.pids', '\.stop', '\.done', '\.stray'
+        foreach ($n in $names) {
+            $script:Text | Should -Not -Match ('\$(d|dest)\\' + $n) -Because "$n must not be written under the copied tree"
+            $script:Text | Should -Not -Match ('\$\{?(d|dest)\}?\\' + $n)
+        }
+        $script:Text | Should -Match '"\$c\\\.wrap\.log"'
+        $script:Text | Should -Match '"\$c\\\.out\.txt"'
+    }
+
+    It 'ends the run through the ledger in the run folder and removes the whole run folder' {
+        $script:Text | Should -Match '-ArgumentList \$harnessText, \$ctl'
+        $script:Text | Should -Not -Match '-ArgumentList \$harnessText, \$dest'
+        $script:Text | Should -Match '-ArgumentList \$runRoot, \$task'
     }
 }

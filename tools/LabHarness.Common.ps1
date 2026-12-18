@@ -86,11 +86,15 @@ function Stop-LabRun {
     Stop-LedgerProcess -Ledger $ledger
 }
 
-# Finds every ledger that a run of the harness or of a guide capture left under the root: <root>\*\.pids and <root>\*\ui\run.pids.
+# Finds every ledger that a run of the harness or of a guide capture left under the root: <root>\runs\*\run\.pids (the run folder of the
+# harness: its files lie beside the copied tree, never in it), <root>\*\.pids (older run folders) and <root>\*\ui\run.pids.
 function Get-LedgerPath {
     param([string]$Root = 'C:\guide')
     if (-not (Test-Path -LiteralPath $Root)) { return @() }
     @(Get-ChildItem -LiteralPath $Root -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+            if ($_.Name -eq 'runs') {
+                foreach ($r in @(Get-ChildItem -LiteralPath $_.FullName -Directory -ErrorAction SilentlyContinue)) { $p = Join-Path $r.FullName 'run\.pids'; if (Test-Path -LiteralPath $p) { $p } }
+            }
             foreach ($p in @((Join-Path $_.FullName '.pids'), (Join-Path $_.FullName 'ui\run.pids'))) { if (Test-Path -LiteralPath $p) { $p } }
         })
 }

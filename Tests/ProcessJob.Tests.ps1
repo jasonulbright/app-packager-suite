@@ -215,7 +215,7 @@ Describe 'The launcher of the visible probe' {
             New-Item -ItemType Directory $d -Force | Out-Null
             Copy-Item (Join-Path $script:Root 'tools\ProcessJob.ps1') (Join-Path $d '.job.ps1')
             Set-Content -LiteralPath (Join-Path $d '.wrap.ps1') -Value $Wrapper -Encoding Ascii
-            Set-Content -LiteralPath (Join-Path $d '.launch.ps1') -Value ($script:LaunchTemplate.Replace('{DIR}', $d).Replace('{MIN}', $Minutes).Replace('{QUIET}', '2')) -Encoding Ascii
+            Set-Content -LiteralPath (Join-Path $d '.launch.ps1') -Value ($script:LaunchTemplate.Replace('{DIR}', $d).Replace('{CTL}', $d).Replace('{MIN}', $Minutes).Replace('{QUIET}', '2')) -Encoding Ascii
             $d
         }
         function Start-Launcher([string]$Dir) {

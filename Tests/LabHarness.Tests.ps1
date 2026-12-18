@@ -67,8 +67,13 @@ Describe 'Ledger' {
         New-Item -ItemType Directory (Join-Path $r 'visible-x'), (Join-Path $r 'dh\ui'), (Join-Path $r 'other') -Force | Out-Null
         Set-Content (Join-Path $r 'visible-x\.pids') '1|2'
         Set-Content (Join-Path $r 'dh\ui\run.pids') '1|2'
+        New-Item -ItemType Directory (Join-Path $r 'runs\a-20261218-101500\run'), (Join-Path $r 'runs\a-20261218-101500\app'), (Join-Path $r 'runs\b-1\run') -Force | Out-Null
+        Set-Content (Join-Path $r 'runs\a-20261218-101500\run\.pids') '1|2'
+        Set-Content (Join-Path $r 'runs\a-20261218-101500\app\.pids') '1|2'
         $found = @(Get-LedgerPath -Root $r)
-        $found.Count | Should -Be 2
+        $found.Count | Should -Be 3
+        @($found | Where-Object { $_ -like '*\runs\a-20261218-101500\run\.pids' }).Count | Should -Be 1
+        @($found | Where-Object { $_ -like '*\app\*' }).Count | Should -Be 0
         @(Get-LedgerPath -Root (Join-Path $TestDrive 'missing')).Count | Should -Be 0
     }
 
