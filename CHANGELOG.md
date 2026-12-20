@@ -2,9 +2,27 @@
 
 ## [Unreleased]
 
-### Changed
+## [2026.12.20.0146] - 2026-12-20
 
+## 14 of 14 components refreshed
+
+### Installer
+
+- Carry app-packager 2026.12.20.0189.
+- Carry client-health 2026.12.19.0005.
+- Carry collection-and-compliance-manager 2026.12.19.0040.
+- Carry collection-manager 2026.12.19.0045.
+- Carry deployment-helper 2026.12.19.0041.
+- Carry detection-tester 2026.12.19.0036.
+- Carry device-inspector 2026.12.19.0030.
+- Carry dp-content-manager 2026.12.19.0035.
+- Carry installer-analysis 2026.12.19.0041.
+- Carry maintenance-window-manager 2026.12.19.0035.
+- Carry pivots-and-scripts 2026.12.19.0028.
+- Carry site-hygiene 2026.12.19.0055.
+- Carry update-planner 2026.12.19.0025.
 - Write the buttons, the dialog titles and the uninstaller check box in Title Case: Release Notes, Check for Updates, Connection Profile Not Saved, Theme Choice Not Saved, Update Failed, Your Data and Also Delete My Data in the Suite Folders. Saved settings do not change.
+- Keep the window run harness files outside the copied tree.
 
 ## [2026.12.15.0145] - 2026-12-15
 
