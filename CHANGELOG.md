@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [2026.12.21.0148] - 2026-12-21
+
+## 2 of 14 components refreshed
+
+### Installer
+
+- Carry client-health 2026.12.21.0006.
+- Carry device-inspector 2026.12.21.0032.
+
 ## [2026.12.20.0147] - 2026-12-20
 
 ## 2 of 14 components refreshed
