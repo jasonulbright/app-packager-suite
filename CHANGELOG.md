@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [2026.12.20.0147] - 2026-12-20
+
+## 2 of 14 components refreshed
+
+### Installer
+
+- Carry app-packager 2026.12.20.0190.
+- Carry device-inspector 2026.12.20.0031.
+
 ## [2026.12.20.0146] - 2026-12-20
 
 ## 14 of 14 components refreshed
