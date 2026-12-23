@@ -144,7 +144,7 @@ Describe 'release.yml test gate' {
     It 'runs Pester under Windows PowerShell and PowerShell 7 in separate jobs with a pinned version' {
         $script:Workflow | Should -Match '(?s)\n  test-powershell:.*?shell: powershell\r?\n        run: \|\r?\n          \$ErrorActionPreference = ''Stop''\r?\n          Import-Module Pester'
         $script:Workflow | Should -Match '(?s)\n  test-pwsh:.*?shell: pwsh\r?\n        run: \|\r?\n          \$ErrorActionPreference = ''Stop''\r?\n          Import-Module Pester'
-        ([regex]::Matches($script:Workflow, 'Install-Module -Name Pester -RequiredVersion 5\.7\.1')).Count | Should -Be 2
+        ([regex]::Matches($script:Workflow, '& \./tools/Install-PinnedPester\.ps1')).Count | Should -Be 2
         ([regex]::Matches($script:Workflow, 'Invoke-Pester -Configuration \$config')).Count | Should -Be 2
     }
 

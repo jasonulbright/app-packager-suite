@@ -60,13 +60,12 @@ jobs:
           }
           if (-not (Test-Path -LiteralPath $makensis)) { throw 'makensis.exe is missing after the install' }
 
-      - name: Install Pester 5.7.1
+      - name: Install Pester 5.7.1 with a package hash check
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force | Out-Null
-          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
-          Install-Module -Name Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
+          # The package is checked against a pinned SHA-512 before it is unpacked (no trust in the repository for the download).
+          & ./tools/Install-PinnedPester.ps1
           Import-Module Pester -RequiredVersion 5.7.1 -ErrorAction Stop
           Get-Module Pester | Format-Table Name, Version
 
@@ -122,12 +121,12 @@ jobs:
           }
           if (-not (Test-Path -LiteralPath $makensis)) { throw 'makensis.exe is missing after the install' }
 
-      - name: Install Pester 5.7.1
+      - name: Install Pester 5.7.1 with a package hash check
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
-          Install-Module -Name Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
+          # The package is checked against a pinned SHA-512 before it is unpacked (no trust in the repository for the download).
+          & ./tools/Install-PinnedPester.ps1
           Import-Module Pester -RequiredVersion 5.7.1 -ErrorAction Stop
           Get-Module Pester | Format-Table Name, Version
 

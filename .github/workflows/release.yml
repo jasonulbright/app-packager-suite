@@ -59,15 +59,12 @@ jobs:
           }
           if (-not (Test-Path -LiteralPath $makensis)) { throw 'makensis.exe is missing after the install' }
 
-      - name: Install Pester 5.7.1
+      - name: Install Pester 5.7.1 with a package hash check
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($PSVersionTable.PSVersion.Major -lt 6) {
-            Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force | Out-Null
-          }
-          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
-          Install-Module -Name Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
+          # The package is checked against a pinned SHA-512 before it is unpacked (no trust in the repository for the download).
+          & ./tools/Install-PinnedPester.ps1
           Import-Module Pester -RequiredVersion 5.7.1 -ErrorAction Stop
           Get-Module Pester | Format-Table Name, Version
 
@@ -120,15 +117,12 @@ jobs:
           }
           if (-not (Test-Path -LiteralPath $makensis)) { throw 'makensis.exe is missing after the install' }
 
-      - name: Install Pester 5.7.1
+      - name: Install Pester 5.7.1 with a package hash check
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($PSVersionTable.PSVersion.Major -lt 6) {
-            Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force | Out-Null
-          }
-          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
-          Install-Module -Name Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
+          # The package is checked against a pinned SHA-512 before it is unpacked (no trust in the repository for the download).
+          & ./tools/Install-PinnedPester.ps1
           Import-Module Pester -RequiredVersion 5.7.1 -ErrorAction Stop
           Get-Module Pester | Format-Table Name, Version
 
@@ -193,9 +187,15 @@ jobs:
           foreach ($repo in $repos) {
             $tag = gh release view --repo "jasonulbright/$repo" --json tagName --jq .tagName
             if ($LASTEXITCODE -ne 0 -or -not $tag) { throw "$repo has no GitHub release" }
+            # The commit that the tag names now. The clone must end on this commit: a tag that moves between the two calls stops the build.
+            $expected = gh api "repos/jasonulbright/$repo/commits/$tag" --jq .sha
+            if ($LASTEXITCODE -ne 0 -or $expected -notmatch '^[0-9a-f]{40}$') { throw "no commit found for $repo at $tag" }
             git clone --quiet --depth 1 --branch $tag "https://github.com/jasonulbright/$repo.git" $repo
             if ($LASTEXITCODE -ne 0) { throw "clone failed for $repo at $tag" }
-            Write-Host "$repo at $tag"
+            $head = (git -C $repo rev-parse HEAD).Trim()
+            if ($head -ne $expected) { throw "$repo at $tag is $head, but the release names $expected" }
+            Write-Host "$repo at $tag ($head)"
+            "- $repo ``$tag`` ``$head``" >> $env:GITHUB_STEP_SUMMARY
           }
 
       - name: Install NSIS
@@ -231,7 +231,8 @@ jobs:
       - name: Build the module zip
         shell: pwsh
         run: |
-          $version = '${{ steps.version.outputs.version }}'
+          # SUITE_VERSION comes from the version step; an expression in the script text would let a value change the script.
+          $version = $env:SUITE_VERSION
           New-Item -ItemType Directory -Path release -Force | Out-Null
           git -C app-packager-suite archive --format=zip $env:RELEASE_TAG -o "$PWD/release/AppPackagerSuite-$version.zip" -- . ':(exclude)Tests' ':(exclude)*.Tests.ps1' ':(exclude).github' ':(exclude)RELEASING.md'
           if ($LASTEXITCODE -ne 0) { throw 'git archive failed' }
@@ -292,6 +293,16 @@ jobs:
           $cn = $sig.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
           if ($cn -ne 'Jason Ulbright') { throw "installer signed by '$cn'" }
           if (-not $sig.TimeStamperCertificate) { throw 'installer signature is not timestamped' }
+          # The signing certificate of a release lives for a few days, so the pin is on the authorities above it. The same two
+          # values are in SuiteCommon.psm1 ($script:SuiteUpdateIssuerPins); a test keeps the two lists equal.
+          $pins = @('3D29798CC5D3F0644A7E0DC9CB1CADE523EA5EC83B335109B605BFEAA7D5F5C1', '5367F20C7ADE0E2BCA790915056D086B720C33C1FA2A2661ACF787E3292E1270')
+          $chain = New-Object System.Security.Cryptography.X509Certificates.X509Chain
+          $chain.ChainPolicy.RevocationMode = [System.Security.Cryptography.X509Certificates.X509RevocationMode]::NoCheck
+          $chain.ChainPolicy.VerificationFlags = [System.Security.Cryptography.X509Certificates.X509VerificationFlags]::AllFlags
+          [void]$chain.Build($sig.SignerCertificate)
+          $sha = [System.Security.Cryptography.SHA256]::Create()
+          $above = @($chain.ChainElements | Select-Object -Skip 1 | ForEach-Object { [BitConverter]::ToString($sha.ComputeHash($_.Certificate.RawData)).Replace('-', '') })
+          if (-not ($above | Where-Object { $pins -contains $_ })) { throw "installer certificate was not issued by a pinned authority: $($above -join ', ')" }
           Write-Host "signature ok: CN=$cn, timestamped by $($sig.TimeStamperCertificate.Subject)"
           Push-Location release
           $lines = Get-ChildItem -File | Where-Object { $_.Name -ne 'checksums.txt' } | Sort-Object Name | ForEach-Object {
