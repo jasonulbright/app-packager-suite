@@ -138,6 +138,12 @@
         'Get-SuiteUpdateDownload'
         'Start-SuiteUpdateInstaller'
         'Start-SuiteUpdateNotice'
+
+        # CSV export and STA relaunch
+        'ConvertTo-SuiteNativeArgument'
+        'ConvertTo-SuiteCsvSafeValue'
+        'Export-SuiteCsv'
+        'Get-SuiteStaRelaunchArgument'
     )
 
     CmdletsToExport   = @()

@@ -6,7 +6,8 @@
 # of the data root (Q-112f). Each tool keeps its site data in
 # sites\<SITE>\tools\<tool> and keeps the site it started with.
 if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
-    Start-Process powershell.exe -ArgumentList '-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',"`"$PSCommandPath`"" | Out-Null
+    # The Windows PowerShell of the system folder, not the first powershell.exe that PATH finds.
+    Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList '-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',"`"$PSCommandPath`"" | Out-Null
     exit
 }
 $ErrorActionPreference = 'Stop'
@@ -163,7 +164,7 @@ function Save-LauncherSite {
 function Start-SuiteTool {
     param([Parameter(Mandatory)]$Tool)
     Set-LaunchEnvironment
-    Start-Process powershell.exe -ArgumentList '-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',"`"$($Tool.Entry)`"" -WorkingDirectory (Split-Path $Tool.Entry -Parent) | Out-Null
+    Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList '-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',"`"$($Tool.Entry)`"" -WorkingDirectory (Split-Path $Tool.Entry -Parent) | Out-Null
     Set-SuiteStatus ('Launched {0}.' -f $Tool.Name)
 }
 
@@ -449,7 +450,7 @@ $btnReleaseNotes.Add_Click({
     $url = ''
     if ($script:SuiteUpdate) { $url = [string]$script:SuiteUpdate.ReleaseUrl }
     if (-not $url) { $url = 'https://github.com/jasonulbright/app-packager-suite/releases/latest' }
-    if ($url -match '^https://') { try { Start-Process $url } catch { Set-SuiteStatus ('Could not open the release page: ' + $_.Exception.Message) } }
+    if ($url -match '^https://github\.com/jasonulbright/app-packager-suite/') { try { Start-Process $url } catch { Set-SuiteStatus ('Could not open the release page: ' + $_.Exception.Message) } }
 })
 
 $btnUpdateNow.Add_Click({
@@ -460,9 +461,23 @@ $btnUpdateNow.Add_Click({
     if (-not $answer) { return }
     $btnUpdateNow.IsEnabled = $false
     $window.Cursor = [System.Windows.Input.Cursors]::Wait
+    $updateRunspace = $null
     try {
         Set-SuiteStatus ('Downloading SuiteSetup-{0}.exe...' -f $latest)
-        $installer = Get-SuiteUpdateDownload -Version $latest
+        # The download and the checks run in a runspace of their own, behind a dialog with Cancel, so that the window keeps
+        # its message loop. Cancel stops the download at once and nothing is installed.
+        $updateRunspace = New-SuiteBgRunspace -ModulePath (Join-Path $PSScriptRoot 'SuiteCommon\SuiteCommon.psd1')
+        $work = Invoke-SuiteUiWork -Owner $window -Runspace $updateRunspace -ReadOnly -Title 'Update AppPackager Suite' `
+            -Message ('Downloading SuiteSetup-{0}.exe...' -f $latest) -ArgumentList @($latest) -ScriptBlock {
+                param($State, $Version)
+                $State['Result'] = Get-SuiteUpdateDownload -Version $Version -CancelState $State
+            }
+        if ($work.Error) { throw $work.Error }
+        if ($work.CancelRequested -or $work.Abandoned -or -not $work.Result) {
+            Set-SuiteStatus 'Update cancelled. Nothing was installed.'
+            return
+        }
+        $installer = [string]$work.Result
         Set-SuiteStatus 'Installer verified; closing for the update.'
         $null = Start-SuiteUpdateInstaller -InstallerPath $installer -Relaunch $PSCommandPath
         $window.Close()
@@ -472,6 +487,10 @@ $btnUpdateNow.Add_Click({
         [void](Show-ThemedMessage -Owner $window -Title 'Update Failed' -Message $_.Exception.Message -Buttons OK -Icon Error)
     }
     finally {
+        if ($updateRunspace) {
+            try { $updateRunspace.Close() } catch { $null = $_ }
+            try { $updateRunspace.Dispose() } catch { $null = $_ }
+        }
         $window.Cursor = $null
         $btnUpdateNow.IsEnabled = $true
     }

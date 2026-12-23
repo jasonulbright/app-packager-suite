@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Update download runs off the UI thread with Cancel; installer needs a pinned issuer, timestamp and revocation check.
+- The update installer is checked again before it runs, starts from a private folder, and cleans up.
+- State files are written through a temp file under a lock; file reads have a size limit.
+- Add CSV export with a formula guard, an STA relaunch argument builder, and https-only curl limits.
+- Workflows: no expressions in scripts, commit check of component clones, hash-checked Pester install.
+
 ## [2026.12.23.0149] - 2026-12-23
 
 ## 2 of 14 components refreshed
