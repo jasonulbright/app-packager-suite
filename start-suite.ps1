@@ -450,7 +450,7 @@ $btnReleaseNotes.Add_Click({
     $url = ''
     if ($script:SuiteUpdate) { $url = [string]$script:SuiteUpdate.ReleaseUrl }
     if (-not $url) { $url = 'https://github.com/jasonulbright/app-packager-suite/releases/latest' }
-    if ($url -match '^https://') { try { Start-Process $url } catch { Set-SuiteStatus ('Could not open the release page: ' + $_.Exception.Message) } }
+    if ($url -match '^https://github\.com/jasonulbright/app-packager-suite/') { try { Start-Process $url } catch { Set-SuiteStatus ('Could not open the release page: ' + $_.Exception.Message) } }
 })
 
 $btnUpdateNow.Add_Click({

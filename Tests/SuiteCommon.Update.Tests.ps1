@@ -328,6 +328,8 @@ Describe 'Start-SuiteUpdateInstaller' {
         $text | Should -Match ([regex]::Escape($hash))
         $text | Should -Match "Start-Process -FilePath \`$installer -ArgumentList '/S' -PassThru"
         $text | Should -Match 'WaitForExit\(600000\)'
+        $text | Should -Match ([regex]::Escape('[System.IO.File]::Open($installer, ''Open'', ''Read'', ''Read'')'))
+        $text | Should -Match ([regex]::Escape('$env:PSModulePath = '))
         $text | Should -Match "Suite Setup''s"
         $text | Should -Not -Match "-FilePath 'powershell\.exe'"
         $text | Should -Match 'if \(\$code -eq 0\) \{ Start-Process -FilePath ''[^'']*WindowsPowerShell\\v1\.0\\powershell\.exe'' .*start-suite\.ps1'

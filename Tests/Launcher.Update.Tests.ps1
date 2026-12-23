@@ -107,3 +107,9 @@ Describe 'The Windows PowerShell that the launcher starts' {
         finally { Get-Module SuiteCommon | Remove-Module -Force -ErrorAction SilentlyContinue }
     }
 }
+
+Describe 'The release notes button of the launcher' {
+    It 'opens only an address of the suite repository' {
+        (Get-Content -LiteralPath $script:LauncherPath -Raw) | Should -Match ([regex]::Escape("-match '^https://github\.com/jasonulbright/app-packager-suite/'"))
+    }
+}

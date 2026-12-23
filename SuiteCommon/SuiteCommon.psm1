@@ -1902,8 +1902,9 @@ function Save-WindowState {
             foreach ($k in $ExtraState.Keys) { $state[$k] = $ExtraState[$k] }
         }
         # A temp file and a swap, under the lock of the file: a close that is cut short leaves the old state, never a short file.
-        $lock = Enter-SuiteFileLock -Path $Path -TimeoutMs 2000
-        try { [void](Write-SuiteSiteJsonFile -Path $Path -Object ([pscustomobject]$state)) }
+        $fullStatePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+        $lock = Enter-SuiteFileLock -Path $fullStatePath -TimeoutMs 2000
+        try { [void](Write-SuiteSiteJsonFile -Path $fullStatePath -Object ([pscustomobject]$state)) }
         finally { Exit-SuiteFileLock -Lock $lock }
     } catch { $null = $_ }
 }
@@ -3929,8 +3930,8 @@ $script:SuiteUpdateUserAgent = 'AppPackagerSuite-UpdateCheck'
 $script:SuiteUpdateSigner    = 'CN=Jason Ulbright'
 $script:SuiteUpdateHours     = 24
 $script:SuiteUpdateVersionPattern = '\A\d{4}\.\d{2}\.\d{2}\.\d{4}\z'
-# SHA-256 of the certificates that issue the signing certificate of the release: Microsoft ID Verified Code Signing PCA
-# 2021 and Microsoft Identity Verification Root Certificate Authority 2020. The signing certificate of a release lives for
+# SHA-256 of the certificates that issue the signing certificate of the release: the Microsoft ID Verified code signing
+# issuing authority and the Microsoft identity verification root authority above it. The signing certificate of a release lives for
 # a few days, so the pin is on the authorities above it. A chain that holds either one is accepted, so that a new
 # intermediate under the same root does not stop the update. .github\workflows\release.yml holds the same two values.
 $script:SuiteUpdateIssuerPins = @(
@@ -4103,6 +4104,7 @@ function Invoke-SuiteHttpGet {
         $result = Invoke-SuiteCurl -FilePath $curl -ArgumentList $curlArgs -CancelState $CancelState -TimeoutSeconds $TimeoutSeconds
         if ($result.ExitCode -ne 0) { throw ('Download failed (curl exit {0}): {1}' -f $result.ExitCode, $Url) }
         if ($OutFile) { return $OutFile }
+        if ($result.StdOut.Length -gt $limit) { throw ('The download is over the size limit: {0}' -f $Url) }
         return [string]$result.StdOut
     }
     if ($OutFile) {
@@ -4382,13 +4384,18 @@ function Start-SuiteUpdateInstaller {
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $lines = @(
         '$ErrorActionPreference = ''Stop'''
+        '# A parent that runs PowerShell 7 hands down its module folders, and Windows PowerShell cannot load its own modules from them.'
+        '$env:PSModulePath = (Join-Path $env:ProgramFiles ''WindowsPowerShell\Modules''), (Join-Path $env:SystemRoot ''System32\WindowsPowerShell\v1.0\Modules'') -join '';'''
         ('$installer = ''{0}''' -f (& $escape $full))
         ('$expectedHash = ''{0}''' -f $hash)
         ('$bootstrapFile = ''{0}''' -f (& $escape $bootstrap))
         '$code = 1'
+        '$hold = $null'
         'try {'
         ('    Wait-Process -Id {0} -Timeout 120 -ErrorAction SilentlyContinue' -f $WaitForProcessId)
         '    $sigOk = $false'
+        '    # Held open (read share only) from the checks to the start, so that no other process can write to the file in between.'
+        '    $hold = [System.IO.File]::Open($installer, ''Open'', ''Read'', ''Read'')'
     )
     $lines += @(Get-SuiteUpdateSignatureLine -Signer (& $escape $script:SuiteUpdateSigner) | ForEach-Object { '    ' + $_ })
     $lines += @(
@@ -4400,6 +4407,7 @@ function Start-SuiteUpdateInstaller {
         '}'
         'catch { $code = 1 }'
         'finally {'
+        '    if ($hold) { $hold.Dispose() }'
         '    Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue'
         '    Remove-Item -LiteralPath (Join-Path (Split-Path -Parent $installer) ''checksums.txt'') -Force -ErrorAction SilentlyContinue'
         '    Remove-Item -LiteralPath $bootstrapFile -Force -ErrorAction SilentlyContinue'
