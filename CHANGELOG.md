@@ -1,19 +1,27 @@
 # Changelog
 
-## [Unreleased]
+## [2026.12.24.0150] - 2026-12-24
 
-### Changed
+## 13 of 14 components refreshed
 
-- Update download runs off the UI thread with Cancel; installer needs a pinned issuer, timestamp and revocation check.
-- The update installer is checked again before it runs, starts from a private folder, and cleans up.
-- State files are written through a temp file under a lock; file reads have a size limit.
-- Add CSV export with a formula guard, an STA relaunch argument builder, and https-only curl limits.
-- Workflows: no expressions in scripts, commit check of component clones, hash-checked Pester install.
+### Installer
 
-### Fixed
-
-- CSV export keeps the write error for a path with an illegal character.
-- CSV export adds no quote to a lone sign or a number like -1,5.
+- Carry app-packager 2026.12.24.0191.
+- Carry client-health 2026.12.24.0008.
+- Carry collection-and-compliance-manager 2026.12.24.0041.
+- Carry collection-manager 2026.12.24.0046.
+- Carry deployment-helper 2026.12.24.0042.
+- Carry detection-tester 2026.12.24.0037.
+- Carry device-inspector 2026.12.24.0035.
+- Carry dp-content-manager 2026.12.24.0036.
+- Carry installer-analysis 2026.12.24.0042.
+- Carry maintenance-window-manager 2026.12.24.0036.
+- Carry pivots-and-scripts 2026.12.24.0029.
+- Carry site-hygiene 2026.12.24.0056.
+- Carry update-planner 2026.12.24.0026.
+- Harden the suite update download, state file writes, CSV export and workflows.
+- Keep the write error of a CSV export to a path with an illegal character.
+- Stop CSV export from quoting a lone sign or a number like -1,5.
 
 ## [2026.12.23.0149] - 2026-12-23
 
