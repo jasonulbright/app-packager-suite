@@ -10,6 +10,11 @@
 - Add CSV export with a formula guard, an STA relaunch argument builder, and https-only curl limits.
 - Workflows: no expressions in scripts, commit check of component clones, hash-checked Pester install.
 
+### Fixed
+
+- CSV export keeps the write error for a path with an illegal character.
+- CSV export adds no quote to a lone sign or a number like -1,5.
+
 ## [2026.12.23.0149] - 2026-12-23
 
 ## 2 of 14 components refreshed
