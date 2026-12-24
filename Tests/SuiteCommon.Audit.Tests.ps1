@@ -4,6 +4,7 @@
 .SYNOPSIS
     Pester 5.x tests for the audit fixes of the canonical SuiteCommon (Q-275): bounded downloads that Cancel can stop, state
     files that are written through a temp file under a lock, size limits on file reads, the CSV export and the STA relaunch.
+    The CSV export keeps the error of a failed write, and a lone sign or a signed number gets no quote.
 
 .DESCRIPTION
     No network, no site and no window. The one download test uses a listener on the loopback address that never answers.
@@ -292,8 +293,19 @@ Describe 'ConvertTo-SuiteCsvSafeValue' {
         @{ Name = 'a tab';                   Value = "`tx";                           Expected = "'`tx" }
         @{ Name = 'a carriage return';       Value = "`rx";                           Expected = "'`rx" }
         @{ Name = 'a space before a formula'; Value = ' =1+1';                        Expected = "' =1+1" }
+        @{ Name = 'an equals sign and a number'; Value = '=1';                        Expected = '''=1' }
+        @{ Name = 'a minus and a name';      Value = '-x';                            Expected = '''-x' }
+        @{ Name = 'a plus and a name';       Value = '+x';                            Expected = '''+x' }
+        @{ Name = 'a space before a minus and a name'; Value = ' -x';                 Expected = "' -x" }
+        @{ Name = 'two minus signs';         Value = '--';                            Expected = '''--' }
+        @{ Name = 'a minus, a space and a number'; Value = '- 1';                     Expected = '''- 1' }
+        @{ Name = 'a minus and a comma';     Value = '-,';                            Expected = '''-,' }
+        @{ Name = 'a difference';            Value = '-2-3';                          Expected = '''-2-3' }
+        @{ Name = 'a comma number with a formula after it'; Value = '-1,5+cmd|calc';  Expected = '''-1,5+cmd|calc' }
+        @{ Name = 'a number with two commas in a row'; Value = '-1,,5';               Expected = '''-1,,5' }
+        @{ Name = 'a number with a second line'; Value = "-2`n=cmd";                  Expected = "'-2`n=cmd" }
     ) {
-        ConvertTo-SuiteCsvSafeValue -Value $Value | Should -Be $Expected
+        ConvertTo-SuiteCsvSafeValue -Value $Value | Should -BeExactly $Expected
     }
 
     It 'leaves <Name> as it is' -ForEach @(
@@ -302,8 +314,22 @@ Describe 'ConvertTo-SuiteCsvSafeValue' {
         @{ Name = 'a decimal number'; Value = '+1.5' }
         @{ Name = 'an empty string';  Value = '' }
         @{ Name = 'an e-mail address'; Value = 'a=b@example.com' }
+        @{ Name = 'a lone minus sign'; Value = '-' }
+        @{ Name = 'a lone plus sign'; Value = '+' }
+        @{ Name = 'a space before a lone minus sign'; Value = ' -' }
+        @{ Name = 'minus one';        Value = '-1' }
+        @{ Name = 'plus one';         Value = '+1' }
+        @{ Name = 'minus two';        Value = '-2' }
+        @{ Name = 'a space before minus two'; Value = ' -2' }
+        @{ Name = 'a negative number with a decimal comma'; Value = '-1,5' }
+        @{ Name = 'a positive number with a decimal comma'; Value = '+1,5' }
+        @{ Name = 'a negative number with group points and a decimal comma'; Value = '-1.234,56' }
+        @{ Name = 'a negative number with group commas and a decimal point'; Value = '-1,234.56' }
+        @{ Name = 'a negative number with an exponent'; Value = '-1.5e-3' }
+        @{ Name = 'a number with a decimal comma and no sign'; Value = '1,5' }
+        @{ Name = 'a name with a minus sign in it'; Value = 'a-b' }
     ) {
-        ConvertTo-SuiteCsvSafeValue -Value $Value | Should -Be $Value
+        ConvertTo-SuiteCsvSafeValue -Value $Value | Should -BeExactly $Value
     }
 
     It 'returns an empty string for null' {
@@ -339,6 +365,95 @@ Describe 'Export-SuiteCsv' {
         Export-SuiteCsv -InputObject @([pscustomobject]@{ A = 'new' }) -Path $path
         (Get-Content -LiteralPath $path -Raw) | Should -Not -Match 'old'
         (Import-Csv -LiteralPath $path)[0].A | Should -Be 'new'
+    }
+
+    It 'writes a lone sign and a signed number as they are, and a signed name with a quote in front, with delimiter <Delimiter>' -ForEach @(
+        @{ Delimiter = ',' }
+        @{ Delimiter = ';' }
+    ) {
+        $path = Join-Path $TestDrive ('signs{0}.csv' -f [int][char]$Delimiter)
+        $rows = @([pscustomobject]@{ Minus = '-'; Plus = '+'; Two = '-2'; Comma = '-1,5'; Name = '-x'; Formula = '=1' })
+        Export-SuiteCsv -InputObject $rows -Path $path -Delimiter $Delimiter
+        $back = @(Import-Csv -LiteralPath $path -Delimiter $Delimiter)
+        $back.Count | Should -Be 1
+        $back[0].Minus | Should -BeExactly '-'
+        $back[0].Plus | Should -BeExactly '+'
+        $back[0].Two | Should -BeExactly '-2'
+        $back[0].Comma | Should -BeExactly '-1,5'
+        $back[0].Name | Should -BeExactly '''-x'
+        $back[0].Formula | Should -BeExactly '''=1'
+    }
+
+    Context 'A write that fails, with <Mode>' -ForEach @(
+        @{ Mode = 'the error preference Continue' }
+        @{ Mode = 'the ErrorAction parameter Stop' }
+        @{ Mode = 'the global error preference Stop' }
+    ) {
+        BeforeAll {
+            # Runs the export and returns the error that it threw and everything that it wrote to the error stream before the throw.
+            # A module function reads the global error preference, not the one of the test script, so each mode sets the global one
+            # (a CI step runs the tests with the global preference Stop) and the old value comes back at the end.
+            function Invoke-FailingExport {
+                param([string]$Path, [string]$Mode)
+                $state = @{ Caught = $null }
+                $rows = @([pscustomobject]@{ A = 'x' })
+                $stream = @()
+                $savedPreference = $global:ErrorActionPreference
+                try {
+                    $global:ErrorActionPreference = if ($Mode -eq 'the global error preference Stop') { 'Stop' } else { 'Continue' }
+                    $stream = @(& {
+                            try {
+                                if ($Mode -eq 'the ErrorAction parameter Stop') { Export-SuiteCsv -InputObject $rows -Path $Path -ErrorAction Stop }
+                                else { Export-SuiteCsv -InputObject $rows -Path $Path }
+                            }
+                            catch { $state.Caught = $_ }
+                        } 2>&1)
+                }
+                finally { $global:ErrorActionPreference = $savedPreference }
+                [pscustomobject]@{
+                    Caught  = $state.Caught
+                    Written = @($stream | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] })
+                }
+            }
+
+            # The error is the one of the failed file system call: it does not come from a cmdlet (Test-Path, Remove-Item, New-Item),
+            # and nothing else went to the error stream.
+            function Assert-OneFileSystemError {
+                param($Result)
+                $Result.Caught | Should -Not -BeNullOrEmpty -Because 'the export must throw'
+                $Result.Caught.FullyQualifiedErrorId | Should -Not -BeLike '*,Microsoft.PowerShell.Commands.*' -Because 'a cmdlet error must not replace the error of the write'
+                $base = $Result.Caught.Exception.GetBaseException()
+                ($base -is [System.ArgumentException] -or $base -is [System.IO.IOException] -or $base -is [System.NotSupportedException] -or $base -is [System.UnauthorizedAccessException]) |
+                    Should -BeTrue -Because ('the error must be a file system error, not {0}: {1}' -f $base.GetType().FullName, $base.Message)
+                $Result.Written.Count | Should -Be 0 -Because ('nothing but the thrown error may show: {0}' -f (($Result.Written | ForEach-Object { [string]$_ }) -join ' / '))
+            }
+        }
+
+        BeforeEach {
+            $script:FailFolder = Join-Path $TestDrive ('fail-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $script:FailFolder -Force | Out-Null
+        }
+
+        It 'throws the error of the write and writes no other error for <Name>' -ForEach @(
+            @{ Name = 'a vertical bar in the file name';    Leaf = 'a|b.csv' }
+            @{ Name = 'a less-than sign in the file name';  Leaf = 'a<b.csv' }
+            @{ Name = 'a quotation mark in the file name';  Leaf = 'a"b.csv' }
+            @{ Name = 'an asterisk in the file name';       Leaf = 'a*b.csv' }
+            @{ Name = 'a vertical bar in the folder name';  Leaf = 'a|b\out.csv' }
+        ) {
+            $result = Invoke-FailingExport -Path (Join-Path $script:FailFolder $Leaf) -Mode $Mode
+            Assert-OneFileSystemError -Result $result
+            @(Get-ChildItem -LiteralPath $script:FailFolder -Force -Recurse).Count | Should -Be 0 -Because 'no file and no folder may stay'
+        }
+
+        It 'throws the error of the swap and removes the temp file when the target is a folder' {
+            $target = Join-Path $script:FailFolder 'taken.csv'
+            New-Item -ItemType Directory -Path $target -Force | Out-Null
+            $result = Invoke-FailingExport -Path $target -Mode $Mode
+            Assert-OneFileSystemError -Result $result
+            Test-Path -LiteralPath $target -PathType Container | Should -BeTrue
+            @(Get-ChildItem -LiteralPath $script:FailFolder -Force -Recurse -File).Count | Should -Be 0 -Because 'the temp file must not stay'
+        }
     }
 }
 
