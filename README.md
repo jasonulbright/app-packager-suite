@@ -17,6 +17,10 @@ installation, no gallery dependency.
 | Logging | `Initialize-Logging` (`-Attach`, `-VerboseLogging`), `Write-Log` (INFO/WARN/ERROR/DEBUG, `-Quiet`), `Write-LogErrorRecord` |
 | CM connection | `Connect-CMSite`, `Disconnect-CMSite`, `Test-CMConnection`, `Test-SuiteCMDriveProvider`, `Get-CMConnectionInfo`, `Resolve-ConfigurationManagerModulePath`, `Test-CMSiteCodeMatchesProvider` |
 | Settings | `Read-SuiteSettings` (flat defaults merge), `Save-SuiteSettings` |
+| Site data | `Get-SuiteDataRoot`, `Get-SuiteSiteFolder`, `Get-SuiteActiveSite`, `Resolve-SuiteToolSite`, `Read-SuiteToolPrefs`, `Save-SuiteToolPrefs`, `Invoke-SuiteSiteMigration` ([contract](docs/reference/site-data-contract.md)) |
+| Handoff files | `Write-SuiteHandoff`, `Read-SuiteHandoff` ([contract](docs/reference/handoff-contract.md)) |
+| CSV and relaunch | `Export-SuiteCsv`, `ConvertTo-SuiteCsvSafeValue` (stops formula text in a cell), `Get-SuiteStaRelaunchArgument`, `ConvertTo-SuiteNativeArgument` |
+| Suite update | `Get-SuiteUpdateState`, `Get-SuiteUpdateDownload`, `Start-SuiteUpdateInstaller`, `Start-SuiteUpdateNotice` |
 | Window chrome | `Install-TitleBarDragFallback` (+ the WM_NCHITTEST hook family), `Save-WindowState`, `Restore-WindowState` |
 | Theming | `Initialize-SuiteTheme`, `Update-TitleBarBrushes`, `Update-SidebarButtonTheme`, `Set-ButtonTheme`, `Set-DialogTheme` |
 | Dialogs | `Show-ThemedMessage`, `Show-ConfirmDialog` |
@@ -54,7 +58,7 @@ environment variables; `Connect-CMSite` falls back to the provider
 variable, so tools connect without per-tool configuration. Each tool
 keeps its site data (preferences with the site values, reports,
 history, run files) in
-`%LOCALAPPDATA%\AppPackagerData\sites\<SITE>	ools\<tool>`, so the
+`%LOCALAPPDATA%\AppPackagerData\sites\<SITE>\tools\<tool>`, so the
 data of one site never shows in another. A tool that is already open
 keeps its site until you restart it, and its footer says when the
 launcher uses another site. The first start of a tool after an update
@@ -68,7 +72,7 @@ launcher embeds no tools and hosts no plugins.
 
 `installer\suite.nsi` builds `SuiteSetup-<version>.exe`, a single
 installer carrying every suite tool plus this repository (the launcher
-and `SuiteCommon`). Thirteen components ship:
+and `SuiteCommon`). The launcher and thirteen tools ship:
 
 | Component | Folder | Entry script |
 | --- | --- | --- |
@@ -113,10 +117,14 @@ What the installer does:
   Add/Remove Programs entry is written under `HKCU`. Nothing touches
   `Program Files`, the HKLM registry hive, or another user's profile.
 - **Checks for a newer suite release** once a day. The launcher shows an
-  Update banner with Release Notes and Update buttons; Update downloads
-  the signed installer from the release, verifies its SHA-256 against
-  `checksums.txt` and its Authenticode signature, closes the launcher,
-  runs the setup silently and reopens the launcher. Every tool shows a
+  Update banner with Release Notes and Update buttons. Update downloads
+  the signed installer and `checksums.txt` to a new folder under
+  `%LOCALAPPDATA%\AppPackagerSuite\update`, behind a dialog with a
+  Cancel button. The installer runs only when its SHA-256 matches and its
+  signature is valid, has a timestamp, names the suite signer, chains to a
+  pinned authority and is not revoked. The launcher then closes. The hash
+  and the signature are checked again just before the setup runs silently.
+  The launcher opens again when the setup succeeds. Every tool shows a
   one-line notice when the same check finds an update and points to the
   launcher; no tool updates itself inside a suite install. The check
   reads `https://api.github.com/repos/jasonulbright/app-packager-suite/releases/latest`
@@ -187,15 +195,20 @@ Suite Folders", is off by default. It removes the component folders under the
 install root and nothing else. A silent uninstall (`/S`) never shows the
 page and never deletes data.
 
-### The SmartScreen warning
+### Signature and SmartScreen
 
-The installer is unsigned. The first time you run a new build, Windows
-will likely show a blue "Windows protected your PC" box that hides the
-Run button behind **More info**. This is Windows saying it has not seen
-this exact file before, not that it found anything wrong with it.
-Compare the file's SHA-256 against the `checksums.txt` published with
-it, then choose **More info** followed by **Run anyway**. The warning
-returns for each new build, because every build is a new file.
+The release installer is signed and timestamped, with the signer
+`CN=Jason Ulbright`. Windows SmartScreen can still warn about a new
+build that few users have run. Check the signature and compare the
+SHA-256 with the `checksums.txt` of the release:
+
+```powershell
+Get-AuthenticodeSignature .\SuiteSetup-<version>.exe
+Get-FileHash .\SuiteSetup-<version>.exe -Algorithm SHA256
+```
+
+An installer that you build with `tools\build-suite-installer.ps1` is
+not signed.
 
 ## Consuming
 

@@ -40,7 +40,7 @@ The version is `YYYY.MM.DD.BBBB`: the release date, then a four-digit, zero-padd
 
 3. Run the tests with Pester 5.7.1 under Windows PowerShell 5.1 (`powershell.exe`) and under PowerShell 7 (`pwsh.exe`): `Invoke-Pester -Path Tests`. Any failure on either host stops the release. The workflow runs the same tests on both hosts and stops before the build when one fails.
 
-   The repository x guard matrix (`Tests\RepoGuardMatrix.Tests.ps1`) reads the Tests folder of the 11 component repositories. Without them 165 of its tests skip. For a local or lab run, clone the 11 repositories beside the suite clone and set `SUITE_REQUIRE_REPOS=1`, as `.github/workflows/ci.yml` does. Then a missing repository fails its test and does not skip it:
+   The repository x guard matrix (`Tests\RepoGuardMatrix.Tests.ps1`) reads the Tests folder of 12 component repositories. Without them the tests of those repositories skip. For a local or lab run, clone the 12 repositories beside the suite clone and set `SUITE_REQUIRE_REPOS=1`, as `.github/workflows/ci.yml` does. Then a missing repository fails its test and does not skip it:
 
    ```powershell
    $repos = 'client-health', 'collection-and-compliance-manager', 'collection-manager', 'deployment-helper', 'detection-tester', 'device-inspector', 'dp-content-manager', 'installer-analysis', 'maintenance-window-manager', 'pivots-and-scripts', 'site-hygiene', 'update-planner'
@@ -74,10 +74,10 @@ The workflow:
 
 1. Runs `Invoke-Pester -Path Tests` from the tag with Pester 5.7.1 in two separate jobs, one under Windows PowerShell 5.1 and one under PowerShell 7. A failed job stops the run before the build.
 2. Checks the tag is `vYYYY.MM.DD.BBBB` and equals `ModuleVersion`.
-3. Clones each component at its latest GitHub release beside this repository.
+3. Clones each component at its latest GitHub release beside this repository. The run stops when the clone is not on the commit that the release tag names. The job summary lists each tag and commit.
 4. Installs NSIS and runs `tools/build-suite-installer.ps1 -SuiteVersion <version> -AllowUnpublished app-packager-suite`. The build stages the payload in a new folder under the runner's temp path, so the checkout stays clean for the release guard.
 5. Builds `AppPackagerSuite-<version>.zip` with `git archive`, excluding `Tests`, `*.Tests.ps1`, `.github` and this file.
-6. Signs the installer with Azure Artifact Signing (`signalridgelabs` / `SRL-Public`) through the `release` environment's federated credential, then verifies the signature is valid, from `CN=Jason Ulbright`, and timestamped.
+6. Signs the installer with Azure Artifact Signing (`signalridgelabs` / `SRL-Public`) through the `release` environment's federated credential, then verifies the signature is valid, from `CN=Jason Ulbright`, timestamped, and issued by a pinned authority. The pins are also in `SuiteCommon.psm1`.
 7. Writes `checksums.txt` (`<sha256>  <name>`, two spaces) and creates a **draft** release titled with the tag, notes = changelog entry + `Full changelog: CHANGELOG.md`. The `headline` input is used only when the changelog entry has no `##` headline.
 
 The `release` environment holds `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`. The Entra app's federated credential must trust the subject GitHub sends for this repository:
