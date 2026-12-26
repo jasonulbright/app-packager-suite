@@ -123,7 +123,7 @@ What the installer does:
   Cancel button. The installer runs only when its SHA-256 matches and its
   signature is valid, has a timestamp, names the suite signer, chains to a
   pinned authority and is not revoked. The launcher then closes. The hash
-  and the signature are checked again just before the setup runs silently.
+  and the signature are checked again immediately before the setup runs silently.
   The launcher opens again when the setup succeeds. Every tool shows a
   one-line notice when the same check finds an update and points to the
   launcher; no tool updates itself inside a suite install. The check
