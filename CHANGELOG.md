@@ -1,5 +1,17 @@
 # Changelog
 
+## [2026.12.25.0151] - 2026-12-25
+
+## 5 of 14 components refreshed
+
+### Installer
+
+- Carry app-packager 2026.12.25.0192.
+- Carry device-inspector 2026.12.25.0036.
+- Carry installer-analysis 2026.12.25.0043.
+- Carry pivots-and-scripts 2026.12.25.0030.
+- Carry update-planner 2026.12.25.0027.
+
 ## [2026.12.24.0150] - 2026-12-24
 
 ## 13 of 14 components refreshed
