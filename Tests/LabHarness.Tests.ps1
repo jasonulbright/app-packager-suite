@@ -21,21 +21,21 @@ Describe 'Lock text and decision' {
     }
 
     It 'waits while the owner is alive, however old the lock is' {
-        Get-LockDecision -Text 'a|1|2026-11-23T14:10:00' -AgeMinutes 600 -AliveLab $true -AliveHere $false | Should -Be 'held'
-        Get-LockDecision -Text 'a|1|2026-11-23T14:10:00' -AgeMinutes 600 -AliveLab $false -AliveHere $true | Should -Be 'held'
+        Get-LockDecision -Text ('a|{0}|2026-11-23T14:10:00' -f $PID) | Should -Be 'held'
     }
 
     It 'waits while the lock is fresh, even with no owner process' {
-        Get-LockDecision -Text 'a|1|2026-11-23T14:10:00' -AgeMinutes 30 -AliveLab $false -AliveHere $false | Should -Be 'held'
+        Get-LockDecision -Text 'a|1|2026-11-23T14:10:00' | Should -Be 'held'
     }
 
-    It 'calls a lock stale only after 30 minutes with no owner on either computer' {
-        Get-LockDecision -Text 'a|1|2026-11-23T14:10:00' -AgeMinutes 31 -AliveLab $false -AliveHere $false | Should -Be 'stale'
+    It 'never calls a lock stale, whatever its age and with no owner on either computer' {
+        Get-LockDecision -Text 'a|999999|2020-01-01T00:00:00' | Should -Be 'held'
+        (Get-Command Get-LockDecision).Parameters.Keys | Should -Not -Contain 'StaleMinutes'
     }
 
     It 'never frees a lock in an unknown format' {
-        Get-LockDecision -Text 'garbage' -AgeMinutes 999 -AliveLab $false -AliveHere $false | Should -Be 'unknown'
-        Get-LockDecision -Text '' -AgeMinutes 999 -AliveLab $false -AliveHere $false | Should -Be 'unknown'
+        Get-LockDecision -Text 'garbage' | Should -Be 'unknown'
+        Get-LockDecision -Text '' | Should -Be 'unknown'
     }
 
     It 'names the holder in the wait line' {

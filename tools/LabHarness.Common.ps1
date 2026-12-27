@@ -19,12 +19,11 @@ function ConvertFrom-LockText {
     [pscustomobject]@{ Owner = $Matches['owner']; ProcessId = [int]$Matches['pid']; Start = $Matches['start']; Text = $t }
 }
 
-# Decides what a waiting run does with a lock it found. unknown: another format, never removed. stale: older than StaleMinutes AND
-# the owner pid runs neither on the lab computer nor on the dev PC. held: wait.
+# Decides what a waiting run does with a lock it found. unknown: another format. held: wait. A held lock is never renamed,
+# removed or changed, whatever its age; a person removes a lock that was left behind.
 function Get-LockDecision {
-    param([string]$Text, [int]$AgeMinutes, [bool]$AliveLab, [bool]$AliveHere, [int]$StaleMinutes = 30)
+    param([string]$Text)
     if (-not (ConvertFrom-LockText -Text $Text)) { return 'unknown' }
-    if ($AgeMinutes -gt $StaleMinutes -and -not $AliveLab -and -not $AliveHere) { return 'stale' }
     'held'
 }
 

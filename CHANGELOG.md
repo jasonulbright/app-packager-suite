@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- Never remove or change the capture lock of another owner.
+- End a lab window run that loses its capture lock.
+
 ## [2026.12.26.0154] - 2026-12-26
 
 ## 3 of 14 components refreshed

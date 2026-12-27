@@ -30,21 +30,25 @@ Describe 'Run-VisibleProbe lab lock' {
         $copy | Should -BeGreaterThan $lock
     }
 
-    It 'treats a lock as stale only after 30 minutes with no running owner, reports a removal and refreshes the lock while the run goes' {
+    It 'never removes the lock of another owner, and refreshes only its own lock while the run goes' {
         $lib = Get-Content -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'tools\LabHarness.Common.ps1') -Raw
-        $lib | Should -Match '-gt \$StaleMinutes -and'
-        $lib | Should -Match '\$StaleMinutes = 30'
+        $lib | Should -Not -Match 'StaleMinutes|''stale'''
         $script:Text | Should -Match 'Get-LockDecision'
-        $script:Text | Should -Not -Match 'TotalMinutes -gt 10'
-        $script:Text | Should -Match 'Get-Process -Id'
-        $script:Text | Should -Match 'the stale lab lock'
+        $script:Text | Should -Not -Match 'the stale lab lock|TotalMinutes -gt \d'
         $script:Text | Should -Match '\$lockNotes'
-        $script:Text | Should -Match 'LastWriteTime = Get-Date'
+        $script:Text | Should -Match '\$held -ne \$token\)\) \{ return \$false \}\s+if \(\$held -eq \$token\)'
+        ([regex]::Matches($script:Text, 'LastWriteTime = Get-Date')).Count | Should -Be 1
     }
 
-    It 'releases the lock in a finally block, only when this run took it' {
+    It 'ends the run when the lock is lost, and leaves the task to a new holder of the same name' {
+        $script:Text | Should -Match 'if \(-not \$own\) \{ \$lockLost = \$true; \$failure = ''FAIL: the capture lock is lost'
+        $script:Text | Should -Match 'if \(\$taskIsOwn\)'
+        $script:Text | Should -Match '-notlike "\$leaf\|\*"'
+    }
+
+    It 'removes the lock file in a finally block' {
         $finals = @($script:Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.TryStatementAst] -and $n.Finally }, $true))
-        @($finals | Where-Object { $_.Finally.Extent.Text -match '\$haveLock' -and $_.Finally.Extent.Text -match 'Remove-Item -LiteralPath \$path' }).Count | Should -BeGreaterThan 0
+        @($finals | Where-Object { $_.Finally.Extent.Text -match 'Remove-Item -LiteralPath \$path' }).Count | Should -BeGreaterThan 0
     }
 
     It 'ends the left-over processes of its own ledger before the run and fails a run that leaves any behind' {
@@ -106,17 +110,16 @@ Describe 'Run-VisibleProbe lock format' {
         @{ Text = 'dt-f|abc|2026-11-15T01:27:34' }
         @{ Text = '|22440|2026-11-15T01:27:34' }
     ) {
-        Get-LockDecision -Text $Text -AgeMinutes 9999 -AliveLab $false -AliveHere $false | Should -Be 'unknown'
+        Get-LockDecision -Text $Text | Should -Be 'unknown'
     }
 
     It 'blocks on an unknown lock: it reports it, waits, fails with nothing started at the end of the wait and does not remove the lock' {
-        $script:Text.Contains("`$decision -eq 'unknown'") | Should -BeTrue
+        $script:Text.Contains("(Get-LockDecision -Text `$heldText) -eq 'unknown'") | Should -BeTrue
         $script:Text.Contains('Nothing was started') | Should -BeTrue
         $script:Text.Contains('Waiting; the lock is not removed') | Should -BeTrue
-        # Only the stale branch removes the lock.
-        $stale = $script:Text.IndexOf("`$decision -eq 'stale'")
-        $remove = $script:Text.IndexOf('Remove-Item -LiteralPath $path -Force', $script:Text.IndexOf('$got -like'))
-        $remove | Should -BeGreaterThan $stale
+        # The one removal of the lock is the release of the own lock.
+        ([regex]::Matches($script:Text, 'Remove-Item -LiteralPath \$path')).Count | Should -Be 1
+        $script:Text | Should -Match '-eq \$token\) \{ Remove-Item -LiteralPath \$path'
     }
 }
 Describe 'Run-VisibleProbe hardening (Q-118)' {
@@ -203,5 +206,80 @@ Describe 'Run-VisibleProbe run folder layout (Q-233)' {
     It 'removes only ended folders of this harness that are older than one day' {
         $script:Text | Should -Match 'AddDays\(-1\)'
         $script:Text | Should -Match "run\\\.done"
+    }
+}
+
+Describe 'Run-VisibleProbe leaves a foreign lock alone' {
+    BeforeAll {
+        $try = $script:Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.TryStatementAst] -and $n.Finally -and $n.Finally.Extent.Text -match 'Releasing the lab lock' }, $true) | Select-Object -First 1
+        $script:Try = $try
+        # The remote blocks of the runner, run here against a lock file in TestDrive.
+        $script:PollBlock = $try.Body.Find({ param($n) $n -is [System.Management.Automation.Language.ScriptBlockExpressionAst] -and $n.Extent.Text -match 'LastWriteTime = Get-Date' }, $true).ScriptBlock.GetScriptBlock()
+        $script:ReleaseNode = $try.Finally.Find({ param($n) $n -is [System.Management.Automation.Language.ScriptBlockExpressionAst] -and $n.Extent.Text -match 'Remove-Item -LiteralPath \$path' }, $true)
+        $script:ReleaseBlock = $script:ReleaseNode.ScriptBlock.GetScriptBlock()
+        $script:Own = 'this-copy|1|2026-01-01T00:00:00'
+        $script:Foreign = 'another-copy|2|2026-01-01T00:00:00'
+        $script:Old = [datetime]'2026-01-01T12:00:00'
+        function Set-TestLock([string]$Text) {
+            $file = Join-Path $TestDrive 'capture.lock'
+            Set-Content -LiteralPath $file -Value $Text
+            (Get-Item -LiteralPath $file).LastWriteTime = $script:Old
+            $file
+        }
+    }
+
+    It 'leaves the content and the write time of a foreign lock in the poll' {
+        $file = Set-TestLock $script:Foreign
+        $before = [IO.File]::ReadAllText($file)
+        & $script:PollBlock $file $script:Own | Should -BeFalse
+        [IO.File]::ReadAllText($file) | Should -BeExactly $before
+        (Get-Item -LiteralPath $file).LastWriteTime | Should -Be $script:Old
+    }
+
+    It 'refreshes its own lock in the poll and keeps its content' {
+        $file = Set-TestLock $script:Own
+        $before = [IO.File]::ReadAllText($file)
+        & $script:PollBlock $file $script:Own | Should -BeTrue
+        [IO.File]::ReadAllText($file) | Should -BeExactly $before
+        (Get-Item -LiteralPath $file).LastWriteTime | Should -BeGreaterThan $script:Old
+    }
+
+    It 'does not count one failed lock read as a lost lock' {
+        $file = Set-TestLock $script:Own
+        $handle = [IO.File]::Open($file, 'Open', 'ReadWrite', 'None')
+        try { & $script:PollBlock $file $script:Own | Should -BeTrue }
+        finally { $handle.Close() }
+    }
+
+    It 'leaves a foreign lock in the release, content and write time unchanged' {
+        $file = Set-TestLock $script:Foreign
+        $before = [IO.File]::ReadAllText($file)
+        & $script:ReleaseBlock $file $script:Own
+        [IO.File]::ReadAllText($file) | Should -BeExactly $before
+        (Get-Item -LiteralPath $file).LastWriteTime | Should -Be $script:Old
+    }
+
+    It 'removes its own lock in the release' {
+        $file = Set-TestLock $script:Own
+        & $script:ReleaseBlock $file $script:Own
+        Test-Path -LiteralPath $file | Should -BeFalse
+    }
+
+    It 'runs the release whatever the lock flag says' {
+        for ($parent = $script:ReleaseNode.Parent; $parent; $parent = $parent.Parent) {
+            if ($parent -is [System.Management.Automation.Language.IfStatementAst]) { ($parent.Clauses | ForEach-Object { $_.Item1.Extent.Text }) -join ' ' | Should -Not -Match 'haveLock' }
+        }
+    }
+
+    It 'cleans up the run only under the condition $haveLock' {
+        $guards = @($script:Try.Finally.FindAll({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq '$haveLock' }, $true))
+        $outside = $script:Try.Finally.Extent.Text
+        $outside | Should -Match 'Unregister-ScheduledTask'
+        foreach ($g in $guards) { $outside = $outside.Replace($g.Extent.Text, '') }
+        $outside | Should -Not -Match 'Stop-ScheduledTask|Unregister-ScheduledTask|\$endRun|Remove-Item \$d\b'
+    }
+
+    It 'compares the token before it registers the scheduled task' {
+        $script:Text | Should -Match '\.Trim\(\) -ne \$token\) \{ throw ''The capture lock is lost\.'' \}\s+Register-ScheduledTask'
     }
 }
