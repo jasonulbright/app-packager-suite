@@ -30,16 +30,20 @@ Describe 'Run-VisibleProbe lab lock' {
         $copy | Should -BeGreaterThan $lock
     }
 
-    It 'treats a lock as stale only after 30 minutes with no running owner, reports a removal and refreshes the lock while the run goes' {
+    It 'never removes the lock of another owner, and refreshes only its own lock while the run goes' {
         $lib = Get-Content -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'tools\LabHarness.Common.ps1') -Raw
-        $lib | Should -Match '-gt \$StaleMinutes -and'
-        $lib | Should -Match '\$StaleMinutes = 30'
+        $lib | Should -Not -Match 'StaleMinutes|''stale'''
         $script:Text | Should -Match 'Get-LockDecision'
-        $script:Text | Should -Not -Match 'TotalMinutes -gt 10'
-        $script:Text | Should -Match 'Get-Process -Id'
-        $script:Text | Should -Match 'the stale lab lock'
+        $script:Text | Should -Not -Match 'the stale lab lock|TotalMinutes -gt \d'
         $script:Text | Should -Match '\$lockNotes'
-        $script:Text | Should -Match 'LastWriteTime = Get-Date'
+        $script:Text | Should -Match '\.Trim\(\) -ne \$token\) \{ return \$false \}\s+\$i\.LastWriteTime = Get-Date'
+        ([regex]::Matches($script:Text, 'LastWriteTime = Get-Date')).Count | Should -Be 1
+    }
+
+    It 'ends the run when the lock is lost, and leaves the task to a new holder of the same name' {
+        $script:Text | Should -Match 'if \(-not \$own\) \{ \$lockLost = \$true; \$failure = ''FAIL: the capture lock is lost'
+        $script:Text | Should -Match 'if \(\$taskIsOwn\)'
+        $script:Text | Should -Match '-notlike "\$leaf\|\*"'
     }
 
     It 'releases the lock in a finally block, only when this run took it' {
@@ -106,17 +110,16 @@ Describe 'Run-VisibleProbe lock format' {
         @{ Text = 'dt-f|abc|2026-11-15T01:27:34' }
         @{ Text = '|22440|2026-11-15T01:27:34' }
     ) {
-        Get-LockDecision -Text $Text -AgeMinutes 9999 -AliveLab $false -AliveHere $false | Should -Be 'unknown'
+        Get-LockDecision -Text $Text | Should -Be 'unknown'
     }
 
     It 'blocks on an unknown lock: it reports it, waits, fails with nothing started at the end of the wait and does not remove the lock' {
-        $script:Text.Contains("`$decision -eq 'unknown'") | Should -BeTrue
+        $script:Text.Contains("(Get-LockDecision -Text `$heldText) -eq 'unknown'") | Should -BeTrue
         $script:Text.Contains('Nothing was started') | Should -BeTrue
         $script:Text.Contains('Waiting; the lock is not removed') | Should -BeTrue
-        # Only the stale branch removes the lock.
-        $stale = $script:Text.IndexOf("`$decision -eq 'stale'")
-        $remove = $script:Text.IndexOf('Remove-Item -LiteralPath $path -Force', $script:Text.IndexOf('$got -like'))
-        $remove | Should -BeGreaterThan $stale
+        # The one removal of the lock is the release of the own lock.
+        ([regex]::Matches($script:Text, 'Remove-Item -LiteralPath \$path')).Count | Should -Be 1
+        $script:Text | Should -Match '-eq \$token\)\) \{ Remove-Item -LiteralPath \$path'
     }
 }
 Describe 'Run-VisibleProbe hardening (Q-118)' {
