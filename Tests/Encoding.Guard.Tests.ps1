@@ -11,18 +11,38 @@
 #>
 
 BeforeDiscovery {
+    . "$PSScriptRoot\SourceFiles.ps1"
     $script:Root = Split-Path -Path $PSScriptRoot -Parent
-    $script:Files = @(Get-ChildItem -LiteralPath $script:Root -Recurse -File |
+    $script:Files = @(Get-ChildItem -LiteralPath $script:Root -Recurse -File | Select-SourceFile -Root $script:Root |
             Where-Object { $_.Extension -in '.ps1', '.psm1', '.psd1', '.ps1xml', '.json', '.xml', '.xaml', '.csv', '.txt', '.config', '.md' } |
             Where-Object { $_.FullName.Substring($script:Root.Length) -notmatch '^[\\/]Lib[\\/](?!SuiteCommon)|[\\/](\.git|\.claude|node_modules|TestResults)[\\/]' } |
             ForEach-Object { @{ Path = $_.FullName; Name = $_.FullName.Substring($script:Root.Length + 1) } })
+}
+
+BeforeAll {
+    . "$PSScriptRoot\SourceFiles.ps1"
 }
 
 Describe 'PowerShell source and data files are plain ASCII' {
     It 'checks at least one PowerShell file' {
         # BeforeDiscovery variables are not visible in the run phase: look again.
         $root = Split-Path -Path $PSScriptRoot -Parent
-        @(Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object { $_.Extension -in '.ps1', '.psm1', '.psd1' }).Count | Should -BeGreaterThan 0
+        @(Get-ChildItem -LiteralPath $root -Recurse -File | Select-SourceFile -Root $root | Where-Object { $_.Extension -in '.ps1', '.psm1', '.psd1' }).Count | Should -BeGreaterThan 0
+    }
+
+    It 'does not read run output' {
+        . "$PSScriptRoot\SourceFiles.ps1"
+        $temp = Join-Path ([IO.Path]::GetTempPath()) ('sourcefiles-' + [guid]::NewGuid().ToString('N'))
+        try {
+            foreach ($relative in 'Logs\a.txt', 'Reports\a.csv', 'TestResults\a.xml', 'a.probe.local.json', 'a.prefs.json', 'a.windowstate.json', 'suite.settings.json', 'Module\kept.ps1', 'Module\Logs.ps1') {
+                $file = Join-Path $temp $relative
+                [void](New-Item -ItemType Directory -Path (Split-Path $file -Parent) -Force)
+                [IO.File]::WriteAllText($file, 'x')
+            }
+            $seen = @(Get-ChildItem -LiteralPath $temp -Recurse -File | Select-SourceFile -Root $temp | ForEach-Object { $_.Name } | Sort-Object)
+            ($seen -join ',') | Should -Be 'kept.ps1,Logs.ps1'
+        }
+        finally { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
     }
 
     It 'has no BOM and no non-ASCII byte in <Name>' -ForEach $script:Files {
