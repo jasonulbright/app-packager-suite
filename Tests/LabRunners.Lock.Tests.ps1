@@ -259,6 +259,12 @@ Describe 'Run-VisibleProbe leaves a foreign lock alone' {
         (Get-Item -LiteralPath $file).LastWriteTime | Should -Be $script:Old
     }
 
+    It 'reads a removed lock file without an error, so that the task of the run is removed' {
+        $node = $script:Try.Finally.Find({ param($n) $n -is [System.Management.Automation.Language.ScriptBlockExpressionAst] -and $n.Extent.Text -match '-notlike "\$leaf\|\*"' }, $true)
+        $block = $node.ScriptBlock.GetScriptBlock()
+        & { $ErrorActionPreference = 'Stop'; & $block (Join-Path $TestDrive 'removed.lock') 'this-copy' } | Should -BeTrue
+    }
+
     It 'removes its own lock in the release' {
         $file = Set-TestLock $script:Own
         & $script:ReleaseBlock $file $script:Own

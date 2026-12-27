@@ -270,7 +270,7 @@ finally {
         # After a lost lock a run of a copy with the same folder name owns the task of that name: leave the task to it.
         $taskIsOwn = $true
         if ($lockLost) {
-            try { $taskIsOwn = Invoke-Command $s { param($path, $leaf) ([string](Get-Content -LiteralPath $path -Raw -ErrorAction SilentlyContinue)).Trim() -notlike "$leaf|*" } -ArgumentList $lockPath, $leaf }
+            try { $taskIsOwn = Invoke-Command $s { param($path, $leaf) "$(Get-Content -LiteralPath $path -Raw -ErrorAction SilentlyContinue)".Trim() -notlike "$leaf|*" } -ArgumentList $lockPath, $leaf }
             catch { $taskIsOwn = $false; Write-Warning "Reading the capture lock failed: $($_.Exception.Message)" }
         }
         if ($taskIsOwn) {
