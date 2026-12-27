@@ -6,6 +6,7 @@
 
 - Never remove or change the capture lock of another owner.
 - End a lab window run that loses its capture lock.
+- Keep app run output out of the guard tests.
 
 ## [2026.12.26.0154] - 2026-12-26
 
