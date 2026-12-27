@@ -204,15 +204,16 @@ finally {
 '@
     $launchText = $launchTemplate.Replace('{DIR}', $dest).Replace('{CTL}', $ctl).Replace('{MIN}', [string]$Minutes).Replace('{QUIET}', [string]$QuietMinutes)
     Invoke-Command $s {
-        param($c, $wrap, $user, $task, $launch)
+        param($c, $wrap, $user, $task, $launch, $lockFile, $token)
         # Both scripts are PowerShell files: plain ASCII, no BOM. They stay in the run folder, outside the copied tree.
         Set-Content -LiteralPath "$c\.launch.ps1" -Value $launch -Encoding Ascii
         Set-Content -LiteralPath "$c\.wrap.ps1" -Value $wrap -Encoding Ascii
         $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$c\.launch.ps1`""
         $pr = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
+        if (-not (Test-Path -LiteralPath $lockFile) -or ([string](Get-Content -LiteralPath $lockFile -Raw -ErrorAction Stop)).Trim() -ne $token) { throw 'The capture lock is lost.' }
         Register-ScheduledTask -TaskName $task -Action $act -Principal $pr -Force | Out-Null
         Start-ScheduledTask $task
-    } -ArgumentList $ctl, $wrapText, $LogonUser, $task, $launchText
+    } -ArgumentList $ctl, $wrapText, $LogonUser, $task, $launchText, $lockPath, $lockToken
     # Wait for the run. It ends as a failure after $Minutes in total, or after $QuietMinutes without a new line of output.
     $end = (Get-Date).AddMinutes($Minutes)
     $lastLength = -1
@@ -225,9 +226,10 @@ finally {
         # Touch only the own lock. A lock that is gone or belongs to another run ends this run.
         $own = Invoke-Command $s {
             param($path, $token)
-            $i = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
-            if (-not $i -or ([string](Get-Content -LiteralPath $path -Raw -ErrorAction SilentlyContinue)).Trim() -ne $token) { return $false }
-            $i.LastWriteTime = Get-Date
+            # A failed read is not a lost lock: the next poll reads again.
+            try { $held = ([string](Get-Content -LiteralPath $path -Raw -ErrorAction Stop)).Trim() } catch { $held = $null }
+            if (-not (Test-Path -LiteralPath $path) -or ($null -ne $held -and $held -ne $token)) { return $false }
+            if ($held -eq $token) { (Get-Item -LiteralPath $path).LastWriteTime = Get-Date }
             $true
         } -ArgumentList $lockPath, $lockToken
         if (-not $own) { $lockLost = $true; $failure = 'FAIL: the capture lock is lost; the run was ended.'; break }
@@ -257,6 +259,12 @@ finally {
     # Cleanup runs only for a run that took the lock. A run that gave up waiting owns nothing on the lab computer: the folder and the task
     # of the same name may belong to the run that holds the lock (two runs from folders of one name share the name).
     # Order: end the run through its job (also when the runner was interrupted), stop the task, remove task and folder, release the lock.
+    if ($haveLock -and -not $lockLost) {
+        try {
+            $held = Invoke-Command $s { param($path) if (-not (Test-Path -LiteralPath $path)) { return '' }; try { ([string](Get-Content -LiteralPath $path -Raw -ErrorAction Stop)).Trim() } catch { $null = $_ } } -ArgumentList $lockPath
+            if ($null -ne $held -and $held -ne $lockToken) { $lockLost = $true }
+        } catch { Write-Warning "Reading the capture lock failed: $($_.Exception.Message)" }
+    }
     if ($haveLock) {
         try { $null = Invoke-Command $s -ScriptBlock $endRun -ArgumentList $harnessText, $ctl } catch { Write-Warning "Ending the run failed: $($_.Exception.Message)" }
         # After a lost lock a run of a copy with the same folder name owns the task of that name: leave the task to it.
@@ -269,8 +277,20 @@ finally {
             try { Invoke-Command $s { param($task) Stop-ScheduledTask $task -ErrorAction SilentlyContinue } -ArgumentList $task } catch { Write-Warning "Stopping the task failed: $($_.Exception.Message)" }
         }
         try { Invoke-Command $s { param($d, $task, $isOwn) if ($isOwn) { Unregister-ScheduledTask $task -Confirm:$false -ErrorAction SilentlyContinue }; Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue } -ArgumentList $runRoot, $task, $taskIsOwn } catch { Write-Warning "Cleanup of $runRoot failed: $($_.Exception.Message)" }
-        # The lock goes only when this run took it and the file still holds this run's text.
-        try { Invoke-Command $s { param($path, $token) if ((Test-Path -LiteralPath $path) -and (([string](Get-Content -LiteralPath $path -Raw -ErrorAction SilentlyContinue)).Trim() -eq $token)) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue } } -ArgumentList $lockPath, $lockToken } catch { Write-Warning "Releasing the lab lock failed: $($_.Exception.Message)" }
     }
+    # Release the lock last. It runs whatever $haveLock says (a lost reply can leave the run's own lock behind) and removes only the own text.
+    try {
+        Invoke-Command $s {
+            param($path, $token)
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+                if (-not (Test-Path -LiteralPath $path)) { return }
+                try {
+                    if (([string](Get-Content -LiteralPath $path -Raw -ErrorAction Stop)).Trim() -eq $token) { Remove-Item -LiteralPath $path -Force -ErrorAction Stop }
+                    return
+                }
+                catch { if ($attempt -eq 3) { throw }; Start-Sleep -Seconds 1 }
+            }
+        } -ArgumentList $lockPath, $lockToken
+    } catch { Write-Warning "Releasing the lab lock failed: $($_.Exception.Message)" }
     Remove-PSSession $s
 }
