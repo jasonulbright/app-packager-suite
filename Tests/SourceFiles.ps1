@@ -3,7 +3,7 @@
 # Each of these is untracked.
 
 filter Select-SourceFile {
-    param([Parameter(Mandatory)][string]$Root)
+    param([string]$Root)
     $strRelative = $_.FullName.Substring($Root.TrimEnd('\', '/').Length + 1)
     if ($strRelative -notmatch '^(Logs|Reports|TestResults)[\\/]|\.local\.[^\\/]*$|\.(prefs|windowstate)\.json$|^suite\.settings\.json$') { $_ }
 }
