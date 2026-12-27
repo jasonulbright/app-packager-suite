@@ -69,7 +69,7 @@ $s = New-PSSession -ComputerName $Target -Credential $LabCredential
 # Its text is owner|pid|start time. This runner never renames, removes or changes the lock of another owner, whatever its age. After the
 # wait it stops; a person removes a lock that was left behind. The holder refreshes its own lock and ends its run when the lock is lost.
 $lockPath = 'C:\guide\capture.lock'
-$lockToken = '{0}|{1}|{2}' -f $leaf, $PID, (Get-Date -Format s)
+$lockToken = '{0}|{1}|{2}' -f $leaf, $PID, (Get-Date -Format o)
 $haveLock = $false
 $lockLost = $false
 $lockNotes = @()

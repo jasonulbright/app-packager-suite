@@ -46,7 +46,7 @@ Describe 'Run-VisibleProbe lab lock' {
         $script:Text | Should -Match '-notlike "\$leaf\|\*"'
     }
 
-    It 'releases the lock in a finally block, only when this run took it' {
+    It 'removes the lock file in a finally block' {
         $finals = @($script:Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.TryStatementAst] -and $n.Finally }, $true))
         @($finals | Where-Object { $_.Finally.Extent.Text -match 'Remove-Item -LiteralPath \$path' }).Count | Should -BeGreaterThan 0
     }
