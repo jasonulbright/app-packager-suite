@@ -1,5 +1,16 @@
 # Changelog
 
+## [2026.12.26.0154] - 2026-12-26
+
+## 3 of 14 components refreshed
+
+### Installer
+
+- Carry app-packager 2026.12.26.0194.
+- Carry client-health 2026.12.26.0010.
+- Carry device-inspector 2026.12.26.0038.
+- Show the current launcher in the README image.
+
 ## [2026.12.26.0153] - 2026-12-26
 
 ## 3 of 14 components refreshed
