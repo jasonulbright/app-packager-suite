@@ -267,9 +267,8 @@ finally {
         }
         if ($taskIsOwn) {
             try { Invoke-Command $s { param($task) Stop-ScheduledTask $task -ErrorAction SilentlyContinue } -ArgumentList $task } catch { Write-Warning "Stopping the task failed: $($_.Exception.Message)" }
-            try { Invoke-Command $s { param($task) Unregister-ScheduledTask $task -Confirm:$false -ErrorAction SilentlyContinue } -ArgumentList $task } catch { Write-Warning "Removing the task failed: $($_.Exception.Message)" }
         }
-        try { Invoke-Command $s { param($d) Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue } -ArgumentList $runRoot } catch { Write-Warning "Cleanup of $runRoot failed: $($_.Exception.Message)" }
+        try { Invoke-Command $s { param($d, $task, $isOwn) if ($isOwn) { Unregister-ScheduledTask $task -Confirm:$false -ErrorAction SilentlyContinue }; Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue } -ArgumentList $runRoot, $task, $taskIsOwn } catch { Write-Warning "Cleanup of $runRoot failed: $($_.Exception.Message)" }
         # The lock goes only when this run took it and the file still holds this run's text.
         try { Invoke-Command $s { param($path, $token) if ((Test-Path -LiteralPath $path) -and (([string](Get-Content -LiteralPath $path -Raw -ErrorAction SilentlyContinue)).Trim() -eq $token)) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue } } -ArgumentList $lockPath, $lockToken } catch { Write-Warning "Releasing the lab lock failed: $($_.Exception.Message)" }
     }
